@@ -1267,6 +1267,18 @@ textarea {
   width: 100%;
 }
 
+.ai-photo-only-btn {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.plant-svg-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
 .ai-empty-state,
 .ai-loading-state {
   padding: 36px 18px;

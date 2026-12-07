@@ -8,19 +8,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=3" />
+  <link rel="stylesheet" href="css/style.css?v=5" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
-  <script src="js/config.js?v=4" defer></script>
-  <script src="js/state.js?v=4" defer></script>
-  <script src="js/svg-plants.js?v=4" defer></script>
-  <script src="js/simulator.js?v=4" defer></script>
-  <script src="js/mqtt-client.js?v=4" defer></script>
-  <script src="js/charts.js?v=4" defer></script>
+  <script src="js/config.js?v=5" defer></script>
+  <script src="js/state.js?v=5" defer></script>
+  <script src="js/svg-plants.js?v=5" defer></script>
+  <script src="js/simulator.js?v=5" defer></script>
+  <script src="js/mqtt-client.js?v=5" defer></script>
+  <script src="js/charts.js?v=5" defer></script>
   <script src="js/ai-vision.js?v=5" defer></script>
-  <script src="js/supabase-client.js?v=4" defer></script>
-  <script src="js/app.js?v=4" defer></script>
+  <script src="js/supabase-client.js?v=5" defer></script>
+  <script src="js/app.js?v=5" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -36,7 +36,7 @@
         </div>
         <div>
           <div class="brand-title">GREENHOUSE <span class="brand-accent">// SCADA</span></div>
-          <div class="brand-sub">ESP32-WROOM-32 · 5 датчиков · 5 MOSFET</div>
+          <div class="brand-sub">ESP32-WROOM-32 · 5 датчиков</div>
         </div>
       </div>
 
@@ -292,6 +292,9 @@
             <button type="button" class="btn btn-primary btn-lg ai-analyze-btn" id="btn-ai-analyze" disabled>
               Анализировать состояние
             </button>
+            <button type="button" class="btn btn-outline btn-sm ai-photo-only-btn" id="btn-ai-photo-only" disabled>
+              Сохранить только фото (без диагностики)
+            </button>
           </section>
 
           <section class="panel ai-report-panel">
@@ -509,7 +512,9 @@
         <div class="modal-footer modal-footer--spread">
           <div class="modal-footer-left">
             <button type="button" class="btn btn-danger btn-sm" id="btn-delete-plant" hidden>Удалить</button>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-go-ai-from-modal" hidden>Загрузить фото</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-photo-from-modal" hidden>Сменить фото</button>
+            <input type="file" id="pm-photo-input" accept="image/*" hidden />
+            <button type="button" class="btn btn-outline btn-sm" id="btn-go-ai-from-modal" hidden>ИИ-диагностика</button>
           </div>
           <button type="submit" class="btn btn-primary btn-sm" id="btn-save-plant">Сохранить</button>
         </div>

@@ -428,6 +428,16 @@
       return plant;
     },
 
+    // Save a photo to the plant card without running AI diagnosis.
+    setPlantPhoto: function (id, thumbDataUrl) {
+      if (!thumbDataUrl) return null;
+      var plant = this.updatePlant(id, { lastThumb: thumbDataUrl });
+      if (plant) {
+        this.addLog('ok', 'Обновлено фото растения «' + plant.name + '» (без диагностики)');
+      }
+      return plant;
+    },
+
     recordPlantScan: function (id, scanResult, thumbDataUrl) {
       var plant = this.plants.find(function (p) {
         return p.id === id;

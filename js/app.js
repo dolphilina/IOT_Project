@@ -137,6 +137,14 @@
     }
   }
 
+  // Last uploaded photo (diagnosed or saved as photo only); SVG illustration if none yet.
+  function getPlantVisual(plant) {
+    if (plant.lastThumb && /^data:image\//.test(plant.lastThumb)) {
+      return '<img src="' + escapeHtml(plant.lastThumb) + '" alt="Фото: ' + escapeHtml(plant.name) + '" />';
+    }
+    return GH.SVG.getPlantSVG(plant.status, plant.healthScore);
+  }
+
   function renderPlants() {
     var plants = GH.State.plants;
     var grid = $('plants-grid');
@@ -164,7 +172,7 @@
         return (
           '<article class="plant-card" data-plant-id="' + escapeHtml(plant.id) + '">' +
           '  <div class="plant-card-top">' +
-          '    <div class="plant-svg-box">' + GH.SVG.getPlantSVG(plant.status, plant.healthScore) + '</div>' +
+          '    <div class="plant-svg-box">' + getPlantVisual(plant) + '</div>' +
           '    <div class="plant-meta">' +
           '      <div class="plant-name" title="' + escapeHtml(plant.name) + '">' + escapeHtml(plant.name) + '</div>' +
           '      <div class="plant-species">' + escapeHtml(plant.species || 'Культура не указана') + '</div>' +
@@ -654,6 +662,7 @@
         if ($('ai-dropzone-empty')) $('ai-dropzone-empty').hidden = true;
         if ($('ai-preview-wrap')) $('ai-preview-wrap').hidden = false;
         if ($('btn-ai-analyze')) $('btn-ai-analyze').disabled = false;
+        if ($('btn-ai-photo-only')) $('btn-ai-photo-only').disabled = false;
       })
       .catch(function (err) {
         showToast(err.message || 'Не удалось открыть фото', 'alert');
@@ -667,14 +676,11 @@
     if ($('ai-dropzone-empty')) $('ai-dropzone-empty').hidden = false;
     if ($('ai-preview-wrap')) $('ai-preview-wrap').hidden = true;
     if ($('btn-ai-analyze')) $('btn-ai-analyze').disabled = true;
+    if ($('btn-ai-photo-only')) $('btn-ai-photo-only').disabled = true;
   }
 
-  function runAiAnalysis() {
-    if (!pendingImage) {
-      showToast('Сначала загрузите фотографию растения.', 'warn');
-      return;
-    }
-
+  // Returns the plant chosen in the AI tab (creating it if "new" is selected), or null.
+  function resolveAiTargetPlant() {
     var sel = $('ai-plant-select');
     var targetId = sel ? sel.value : '';
 
@@ -684,12 +690,12 @@
       if (!newName) {
         showToast('Укажите название нового растения.', 'warn');
         if ($('ai-new-plant-name')) $('ai-new-plant-name').focus();
-        return;
+        return null;
       }
       var created = GH.State.addPlant({ name: newName, species: newSpecies, notes: '' });
       if (created.error) {
         showToast(created.error, 'alert');
-        return;
+        return null;
       }
       targetId = created.plant.id;
       if ($('ai-new-plant-name')) $('ai-new-plant-name').value = '';
@@ -702,8 +708,30 @@
     });
     if (!plant) {
       showToast('Выберите растение из базы теплицы.', 'warn');
+      return null;
+    }
+    return plant;
+  }
+
+  function savePhotoWithoutDiagnosis() {
+    if (!pendingImage) {
+      showToast('Сначала загрузите фотографию растения.', 'warn');
       return;
     }
+    var plant = resolveAiTargetPlant();
+    if (!plant) return;
+    GH.State.setPlantPhoto(plant.id, pendingImage.thumbUrl);
+    showToast('Фото «' + plant.name + '» сохранено в карточку');
+  }
+
+  function runAiAnalysis() {
+    if (!pendingImage) {
+      showToast('Сначала загрузите фотографию растения.', 'warn');
+      return;
+    }
+
+    var plant = resolveAiTargetPlant();
+    if (!plant) return;
 
     if ($('ai-result-empty')) $('ai-result-empty').hidden = true;
     if ($('ai-result-card')) $('ai-result-card').hidden = true;
@@ -821,6 +849,7 @@
     $('modal-plant-title').textContent = isNew ? 'Добавить растение в теплицу' : 'Карточка растения';
     $('btn-delete-plant').hidden = isNew;
     $('btn-go-ai-from-modal').hidden = isNew;
+    $('btn-photo-from-modal').hidden = isNew;
     $('pm-scan-preview-section').hidden = isNew;
 
     if (isNew) {
@@ -837,9 +866,7 @@
       $('pm-notes').value = plant.notes || '';
 
       var meta = CFG.STATUS_META[plant.status] || CFG.STATUS_META.unknown;
-      $('pm-svg-preview').innerHTML = plant.lastThumb
-        ? '<img src="' + plant.lastThumb + '" alt="Последнее фото" />'
-        : GH.SVG.getPlantSVG(plant.status, plant.healthScore);
+      $('pm-svg-preview').innerHTML = getPlantVisual(plant);
       $('pm-score-line').textContent =
         (plant.healthScore !== null ? plant.healthScore + '% · ' : '') + meta.label;
       $('pm-last-diagnosis').textContent = plant.lastDiagnosis || 'Фотографии ещё не загружались.';
@@ -974,6 +1001,32 @@
       GH.State.deletePlant(id);
       closePlantModal();
       showToast('Растение удалено', 'warn');
+    });
+
+    $('btn-photo-from-modal').addEventListener('click', function () {
+      $('pm-photo-input').click();
+    });
+
+    $('pm-photo-input').addEventListener('change', function () {
+      var input = $('pm-photo-input');
+      var file = input.files && input.files[0];
+      var id = $('pm-id').value;
+      input.value = '';
+      if (!file || !id) return;
+      if (!file.type || file.type.indexOf('image/') !== 0) {
+        showToast('Пожалуйста, выберите файл изображения (JPG, PNG, WEBP).', 'warn');
+        return;
+      }
+      GH.AIVision.prepareImage(file)
+        .then(function (prepared) {
+          var plant = GH.State.setPlantPhoto(id, prepared.thumbUrl);
+          if (!plant) return;
+          $('pm-svg-preview').innerHTML = getPlantVisual(plant);
+          showToast('Фото «' + plant.name + '» сохранено в карточку');
+        })
+        .catch(function (err) {
+          showToast(err.message || 'Не удалось открыть фото', 'alert');
+        });
     });
 
     $('btn-go-ai-from-modal').addEventListener('click', function () {
@@ -1159,6 +1212,7 @@
     });
 
     $('btn-ai-analyze').addEventListener('click', runAiAnalysis);
+    $('btn-ai-photo-only').addEventListener('click', savePhotoWithoutDiagnosis);
 
     // Close modals on backdrop click or Escape
     ['modal-settings', 'modal-plant'].forEach(function (modalId) {
