@@ -28,7 +28,7 @@
           telemetry.waterLevel +
           '%) ≤ порога (' +
           thresholds.waterMinSafe +
-          '%). Насос и увлажнитель отключены.'
+          '%). Насос отключён.'
       );
     } else if (!lowWater && lowWaterAlertActive) {
       lowWaterAlertActive = false;
@@ -44,14 +44,7 @@
       next.pump = false;
     }
 
-    // 2. Heater (GPIO 19)
-    if (telemetry.airTemp < thresholds.tempMin) {
-      next.heater = true;
-    } else if (telemetry.airTemp >= thresholds.tempMin + 2) {
-      next.heater = false;
-    }
-
-    // 3. Fan (GPIO 26)
+    // 2. Fan (GPIO 26)
     if (telemetry.airTemp > thresholds.tempMax || telemetry.airHumidity > thresholds.humMax) {
       next.fan = true;
     } else if (
@@ -61,21 +54,14 @@
       next.fan = false;
     }
 
-    // Prevent fighting between heater and fan
-    if (next.heater && telemetry.airTemp < thresholds.tempMin + 1) {
-      next.fan = false;
-    }
-
-    // 4. Humidifier (GPIO 33)
-    if (lowWater) {
-      next.humidifier = false;
-    } else if (telemetry.airHumidity < thresholds.humMin) {
+    // 3. Humidifier (GPIO 33)
+    if (telemetry.airHumidity < thresholds.humMin) {
       next.humidifier = true;
     } else if (telemetry.airHumidity >= thresholds.humMin + 8) {
       next.humidifier = false;
     }
 
-    // 5. Grow LED (GPIO 25)
+    // 4. Grow LED (GPIO 25)
     if (telemetry.lightLevel < thresholds.lightMin) {
       next.light = true;
     } else if (telemetry.lightLevel >= thresholds.lightMin + 15) {
@@ -87,18 +73,17 @@
 
   function applyAutoIfEnabled() {
     if (GH.State.mode !== 'auto') {
-      // Even in manual mode, enforce hard water safety interlock on pump/humidifier
+      // Even in manual mode, enforce hard water safety interlock on pump
       var t = GH.State.telemetry;
       var th = GH.State.thresholds;
-      if (t.waterLevel <= th.waterMinSafe && (GH.State.actuators.pump || GH.State.actuators.humidifier)) {
+      if (t.waterLevel <= th.waterMinSafe && GH.State.actuators.pump) {
         GH.State.setAllActuators(
           {
-            pump: false,
-            humidifier: false
+            pump: false
           },
           true
         );
-        GH.State.addLog('alert', 'Аварийная защита: насос/увлажнитель остановлены из-за низкого уровня воды.');
+        GH.State.addLog('alert', 'Аварийная защита: насос остановлен из-за низкого уровня воды.');
         if (GH.State.settings.source === 'mqtt' && GH.Mqtt) {
           GH.Mqtt.publishControl();
         }
@@ -134,10 +119,6 @@
     var nextWater = cur.waterLevel;
     var nextLight = cur.lightLevel + (ambientLight - cur.lightLevel) * 0.12 + (Math.random() - 0.5) * 1.2;
 
-    if (act.heater) {
-      nextTemp += 0.45;
-      nextHum -= 0.4;
-    }
     if (act.fan) {
       nextTemp -= 0.4;
       nextHum -= 1.4;
@@ -146,9 +127,8 @@
       nextSoil += 3.5;
       nextWater -= 0.6;
     }
-    if (act.humidifier && cur.waterLevel > 0) {
-      nextHum += 2.8;
-      nextWater -= 0.2;
+    if (act.humidifier) {
+      nextHum += 2.8; // humidifier has its own reservoir, tank level is not used
     }
     if (act.light) {
       nextLight += (86 - nextLight) * 0.25;

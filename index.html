@@ -8,19 +8,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=5" />
+  <link rel="stylesheet" href="css/style.css?v=7" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
-  <script src="js/config.js?v=5" defer></script>
-  <script src="js/state.js?v=5" defer></script>
-  <script src="js/svg-plants.js?v=5" defer></script>
-  <script src="js/simulator.js?v=5" defer></script>
-  <script src="js/mqtt-client.js?v=5" defer></script>
-  <script src="js/charts.js?v=5" defer></script>
-  <script src="js/ai-vision.js?v=5" defer></script>
-  <script src="js/supabase-client.js?v=5" defer></script>
-  <script src="js/app.js?v=5" defer></script>
+  <script src="js/config.js?v=7" defer></script>
+  <script src="js/state.js?v=7" defer></script>
+  <script src="js/svg-plants.js?v=7" defer></script>
+  <script src="js/simulator.js?v=7" defer></script>
+  <script src="js/mqtt-client.js?v=7" defer></script>
+  <script src="js/charts.js?v=7" defer></script>
+  <script src="js/ai-vision.js?v=7" defer></script>
+  <script src="js/supabase-client.js?v=7" defer></script>
+  <script src="js/app.js?v=7" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -133,7 +133,7 @@
           <div class="control-header">
             <div class="control-title-group">
               <h2 class="panel-title">Управление исполнительными модулями</h2>
-              <p class="panel-subtitle">5 MOSFET-каналов ESP32 · Автоматический и ручной режимы</p>
+              <p class="panel-subtitle">4 MOSFET-канала ESP32 · Автоматический и ручной режимы</p>
             </div>
 
             <div class="control-toolbar">
@@ -151,7 +151,7 @@
           </div>
 
           <div class="interlock-banner" id="water-interlock-banner" hidden>
-            <strong>Защита от сухого хода:</strong> уровень воды в баке ниже безопасного порога. Полив и увлажнитель принудительно заблокированы.
+            <strong>Защита от сухого хода:</strong> уровень воды в баке ниже безопасного порога. Полив принудительно заблокирован.
           </div>
 
           <!-- Collapsible Auto Thresholds -->
@@ -428,7 +428,7 @@
                 <p><strong>1. ESP32 → Сайт</strong> (<code>&lt;prefix&gt;/telemetry</code>):</p>
                 <pre>{"airTemp":24.2,"airHumidity":61,"soilMoisture":44,"waterLevel":78,"lightLevel":65}</pre>
                 <p><strong>2. Сайт → ESP32</strong> (<code>&lt;prefix&gt;/control</code>, retain):</p>
-                <pre>{"mode":"auto","actuators":{"pump":false,"heater":false,"humidifier":false,"light":true,"fan":false}}</pre>
+                <pre>{"mode":"auto","actuators":{"pump":false,"humidifier":false,"light":true,"fan":false}}</pre>
                 <p><strong>3. Статус ESP32</strong> (<code>&lt;prefix&gt;/status</code>): <code>online</code> / <code>offline</code></p>
               </div>
             </details>

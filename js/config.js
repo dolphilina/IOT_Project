@@ -112,18 +112,10 @@
         description: 'Подача воды в капельный контур'
       },
       {
-        key: 'heater',
-        label: 'Подогрев',
-        shortLabel: 'Нагрев',
-        hardware: 'MOSFET #2 · Heating Pad',
-        gpio: 'GPIO 19',
-        description: 'Резистивный нагревательный коврик'
-      },
-      {
         key: 'humidifier',
         label: 'Увлажнитель',
         shortLabel: 'Туман',
-        hardware: 'MOSFET #3 · Mist Maker',
+        hardware: 'MOSFET #2 · Mist Maker',
         gpio: 'GPIO 33',
         description: 'Ультразвуковой генератор тумана'
       },
@@ -131,7 +123,7 @@
         key: 'light',
         label: 'Фитолампа',
         shortLabel: 'Свет',
-        hardware: 'MOSFET #4 · LED Strip',
+        hardware: 'MOSFET #3 · LED Strip',
         gpio: 'GPIO 25',
         description: 'Светодиодная лента досвечивания'
       },
@@ -139,7 +131,7 @@
         key: 'fan',
         label: 'Вентиляция',
         shortLabel: 'Вентил.',
-        hardware: 'MOSFET #5 · 5V DC Fan',
+        hardware: 'MOSFET #4 · 5V DC Fan',
         gpio: 'GPIO 26',
         description: 'Приточно-вытяжной обдув 5V'
       }

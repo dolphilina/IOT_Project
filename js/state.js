@@ -113,7 +113,7 @@
   var savedMode = loadStorage(CFG.STORAGE_KEYS.MODE, 'auto');
   var savedActuators = loadStorage(CFG.STORAGE_KEYS.ACTUATORS, null);
   var initialActuators = Object.assign(
-    { pump: false, heater: false, humidifier: false, light: false, fan: false },
+    { pump: false, humidifier: false, light: false, fan: false },
     savedActuators && typeof savedActuators === 'object' ? savedActuators : {}
   );
 

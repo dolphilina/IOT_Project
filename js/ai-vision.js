@@ -188,7 +188,7 @@
     if (telemetry.airTemp > 28) {
       recs.push('Температура в теплице повышена (' + telemetry.airTemp + ' °C) — включите вентиляцию.');
     } else if (telemetry.airTemp < 19) {
-      recs.push('Прохладно (' + telemetry.airTemp + ' °C) — активируйте подогрев.');
+      recs.push('Прохладно (' + telemetry.airTemp + ' °C) — закройте теплицу и уменьшите проветривание.');
     }
     if (telemetry.lightLevel < 35) {
       recs.push('Недостаточная освещённость (' + telemetry.lightLevel + '%) — включите фитолампу.');

@@ -359,7 +359,6 @@
     if ($('oled-acts')) {
       $('oled-acts').textContent =
         'P:' + (act.pump ? '1' : '0') +
-        ' H:' + (act.heater ? '1' : '0') +
         ' M:' + (act.humidifier ? '1' : '0') +
         ' L:' + (act.light ? '1' : '0') +
         ' F:' + (act.fan ? '1' : '0');
@@ -405,13 +404,13 @@
       $('btn-emergency-stop').disabled = isAuto;
       $('btn-emergency-stop').title = isAuto
         ? 'Доступно в ручном режиме'
-        : 'Немедленно отключить все 5 каналов MOSFET';
+        : 'Немедленно отключить все 4 канала MOSFET';
     }
     if ($('oled-mode')) $('oled-mode').textContent = isAuto ? 'AUTO' : 'MANUAL';
 
     CFG.ACTUATORS.forEach(function (a) {
       var isOn = Boolean(GH.State.actuators[a.key]);
-      var locked = lowWater && (a.key === 'pump' || a.key === 'humidifier');
+      var locked = lowWater && a.key === 'pump';
       var card = $('act-card-' + a.key);
       var pill = $('act-pill-' + a.key);
       var sw = $('act-toggle-' + a.key);
@@ -439,7 +438,6 @@
     if ($('oled-acts')) {
       $('oled-acts').textContent =
         'P:' + (act.pump ? '1' : '0') +
-        ' H:' + (act.heater ? '1' : '0') +
         ' M:' + (act.humidifier ? '1' : '0') +
         ' L:' + (act.light ? '1' : '0') +
         ' F:' + (act.fan ? '1' : '0');
@@ -1095,10 +1093,10 @@
         return;
       }
       GH.State.setAllActuators(
-        { pump: false, heater: false, humidifier: false, light: false, fan: false },
+        { pump: false, humidifier: false, light: false, fan: false },
         true
       );
-      GH.State.addLog('alert', 'АВАРИЙНЫЙ СТОП: все 5 MOSFET-каналов выключены вручную');
+      GH.State.addLog('alert', 'АВАРИЙНЫЙ СТОП: все 4 MOSFET-канала выключены вручную');
       if (GH.State.settings.source === 'mqtt') GH.Mqtt.publishControl();
       showToast('Все исполнительные модули остановлены', 'alert');
     });
@@ -1115,7 +1113,7 @@
       }
 
       if (
-        (key === 'pump' || key === 'humidifier') &&
+        key === 'pump' &&
         !GH.State.actuators[key] &&
         GH.State.telemetry.waterLevel <= GH.State.thresholds.waterMinSafe
       ) {

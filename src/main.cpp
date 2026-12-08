@@ -26,7 +26,6 @@ const int PIN_DHT       = 4;   // DHT11 DATA
 const int PIN_SDA       = 21;  // OLED SDA
 const int PIN_SCL       = 22;  // OLED SCL
 const int PIN_PUMP      = 18;  // MOSFET насос
-const int PIN_HEATER    = 19;  // MOSFET нагреватель (если не подключён - не страшно)
 const int PIN_MIST      = 23;  // MOSFET увлажнитель (в README сайта указан 33)
 const int PIN_LED       = 25;  // MOSFET LED-лента
 const int PIN_FAN       = 26;  // MOSFET кулер
@@ -59,7 +58,7 @@ struct Thresholds {
   float lightMin = 40, waterMinSafe = 15;
 } th;
 
-struct Actuators { bool pump = false, heater = false, humidifier = false, light = false, fan = false; };
+struct Actuators { bool pump = false, humidifier = false, light = false, fan = false; };
 Actuators manualCmd;   // команды с сайта (ручной режим)
 Actuators out;         // что реально включено
 
@@ -83,15 +82,25 @@ bool wateringCycle = false, everCycled = false;
 int pulses = 0;
 bool prevManualPump = false;
 
-bool heaterWanted = false, fanWanted = false, mistWanted = false, lightWanted = false;
+bool fanWanted = false, mistWanted = false, lightWanted = false;
 
 unsigned long lastSensors = 0, lastTelemetry = 0, lastMqttTry = 0, lastWifiTry = 0;
 
 // ================== ДАТЧИКИ ==================
+// 24 замера за ~40 мс (2 периода мерцания ламп 50 Гц), сортируем,
+// отбрасываем по 6 самых больших и маленьких выбросов, усредняем середину.
 int readAvg(int pin) {
+  const int N = 24, CUT = 6;
+  int v[N];
+  for (int i = 0; i < N; i++) { v[i] = analogRead(pin); delayMicroseconds(1700); }
+  for (int i = 1; i < N; i++) {              // сортировка вставками
+    int x = v[i], j = i - 1;
+    while (j >= 0 && v[j] > x) { v[j + 1] = v[j]; j--; }
+    v[j + 1] = x;
+  }
   long sum = 0;
-  for (int i = 0; i < 10; i++) { sum += analogRead(pin); delay(2); }
-  return sum / 10;
+  for (int i = CUT; i < N - CUT; i++) sum += v[i];
+  return sum / (N - 2 * CUT);
 }
 
 int toPct(int raw, int raw0, int raw100) {
@@ -113,12 +122,20 @@ void readSensors() {
   digitalWrite(PIN_WATER_PWR, LOW);
   waterPct = toPct(waterRaw, WATER_EMPTY_RAW, WATER_FULL_RAW);
 
-  ldrRaw = readAvg(PIN_LDR);
-  lightPct = toPct(ldrRaw, LIGHT_DARK_RAW, LIGHT_BRIGHT_RAW);
+  // Сглаживание во времени: новое значение даёт 25%, накопленное - 75%
+  // (реакция на реальное изменение света ~10 с, одиночные скачки гасятся).
+  static float ldrSmooth = -1;
+  int ldrNow = readAvg(PIN_LDR);
+  ldrSmooth = (ldrSmooth < 0) ? ldrNow : ldrSmooth * 0.75f + ldrNow * 0.25f;
+  ldrRaw = (int)roundf(ldrSmooth);
+  // Фоторезистор нелинейный: при слабом свете сырое значение почти не растёт.
+  // Корень "растягивает" нижний диапазон: 10% линейных -> 32%, 25% -> 50%.
+  int lightLin = toPct(ldrRaw, LIGHT_DARK_RAW, LIGHT_BRIGHT_RAW);
+  lightPct = (int)roundf(sqrtf(lightLin / 100.0f) * 100.0f);
 
-  Serial.printf("T=%.1f H=%.0f | soil raw=%d %d%% | water raw=%d %d%% | light raw=%d %d%% | %s | P=%d H=%d M=%d L=%d F=%d\n",
+  Serial.printf("T=%.1f H=%.0f | soil raw=%d %d%% | water raw=%d %d%% | light raw=%d %d%% | %s | P=%d M=%d L=%d F=%d\n",
                 airTemp, airHum, soilRaw, soilPct, waterRaw, waterPct, ldrRaw, lightPct,
-                autoMode ? "AUTO" : "MANUAL", out.pump, out.heater, out.humidifier, out.light, out.fan);
+                autoMode ? "AUTO" : "MANUAL", out.pump, out.humidifier, out.light, out.fan);
 }
 
 bool lowWater() { return waterPct <= th.waterMinSafe; }
@@ -174,14 +191,10 @@ void manualPump() {
 // ================== АВТОМАТИКА (как на сайте) ==================
 void autoClimate() {
   if (!dhtOk) {
-    heaterWanted = false; mistWanted = false;
+    mistWanted = false;
   } else {
-    if (airTemp < th.tempMin) heaterWanted = true;
-    else if (airTemp >= th.tempMin + 2) heaterWanted = false;
-
     if (airTemp > th.tempMax || airHum > th.humMax) fanWanted = true;
     else if (airTemp <= th.tempMax - 2 && airHum <= th.humMax - 5) fanWanted = false;
-    if (heaterWanted && airTemp < th.tempMin + 1) fanWanted = false;
 
     if (airHum < th.humMin) mistWanted = true;
     else if (airHum >= th.humMin + 8) mistWanted = false;
@@ -193,7 +206,6 @@ void autoClimate() {
 }
 
 void manualClimate() {
-  heaterWanted = manualCmd.heater;
   fanWanted    = manualCmd.fan;
   mistWanted   = manualCmd.humidifier;
   lightWanted  = manualCmd.light;
@@ -204,14 +216,12 @@ void applyOutputs() {
   bool mistPulse = (millis() % 40000UL) < 10000UL;   // туман: 10 с работа / 30 с пауза
 
   out.pump       = pumpOn;
-  out.humidifier = mistWanted && mistPulse && !pumpOn && !lowWater();
+  out.humidifier = mistWanted && mistPulse && !pumpOn;   // уровень воды не влияет
   out.light      = lightWanted && !pumpOn;          // ток powerbank: лента гаснет на время полива
-  out.heater     = heaterWanted;
   out.fan        = fanWanted && !out.humidifier;
 
   digitalWrite(PIN_PUMP,   out.pump ? HIGH : LOW);
   digitalWrite(PIN_MIST,   out.humidifier ? HIGH : LOW);
-  digitalWrite(PIN_HEATER, out.heater ? HIGH : LOW);
   ledcWrite(PIN_LED, out.light ? LAMP_BRIGHTNESS : 0);
   ledcWrite(PIN_FAN, out.fan ? 255 : 0);
 }
@@ -233,7 +243,6 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   JsonObject a = doc["actuators"];
   if (!a.isNull()) {
     manualCmd.pump       = a["pump"] | false;
-    manualCmd.heater     = a["heater"] | false;
     manualCmd.humidifier = a["humidifier"] | false;
     manualCmd.light      = a["light"] | false;
     manualCmd.fan        = a["fan"] | false;
@@ -281,7 +290,6 @@ void publishTelemetry() {
   doc["mode"]         = autoMode ? "auto" : "manual";
   JsonObject a = doc.createNestedObject("actuators");
   a["pump"] = out.pump;
-  a["heater"] = out.heater;
   a["humidifier"] = out.humidifier;
   a["light"] = out.light;
   a["fan"] = out.fan;
@@ -304,11 +312,83 @@ void updateDisplay() {
   display.printf("Water: %d%%%s\n", waterPct, lowWater() ? " LOW!" : "");
   display.printf("Light: %d%%\n", lightPct);
   display.printf("Mode: %s\n", autoMode ? "AUTO" : "MANUAL");
-  display.printf("P%d H%d M%d L%d F%d\n", out.pump, out.heater, out.humidifier, out.light, out.fan);
+  display.printf("P%d M%d L%d F%d\n", out.pump, out.humidifier, out.light, out.fan);
   display.printf("WiFi:%s MQTT:%s",
                  WiFi.status() == WL_CONNECTED ? "OK" : "--",
                  mqtt.connected() ? "OK" : "--");
   display.display();
+}
+
+// ================== DHT11: проверка при запуске ==================
+// У 3-ногого модуля DHT11 уже есть подтягивающий резистор, поэтому в покое линия DATA = HIGH.
+// Включаем подтяжку к земле: если линия всё равно HIGH, значит модуль запитан и DATA подключён.
+void checkDht() {
+  pinMode(PIN_DHT, INPUT_PULLDOWN);
+  delay(5);
+  bool lineHigh = digitalRead(PIN_DHT);
+  Serial.printf("DHT11 (GPIO %d): линия DATA в покое = %s\n", PIN_DHT, lineHigh ? "HIGH (ок)" : "LOW");
+  if (!lineHigh) {
+    Serial.println("  -> Модуль не запитан или DATA не на том пине. Проверьте подписи на модуле:");
+    Serial.printf("     S/OUT/DATA -> GPIO %d, + / VCC -> 3V3 (или 5V), - / GND -> GND\n", PIN_DHT);
+  }
+
+  dht.begin();
+  for (int i = 1; i <= 3; i++) {
+    delay(2000);                                    // DHT11 нужно ~1-2 с после включения
+    float t = dht.readTemperature(false, true);     // true = принудительное чтение
+    float h = dht.readHumidity();
+    if (!isnan(t) && !isnan(h)) {
+      Serial.printf("DHT11 OK: T=%.1f C, H=%.0f %%\n", t, h);
+      return;
+    }
+    Serial.printf("DHT11: попытка %d - нет ответа\n", i);
+  }
+  Serial.println("DHT11 не отвечает. Если линия HIGH, но ответа нет: попробуйте питание 5V вместо 3V3,");
+  Serial.println("  проверьте, что это DHT11 (синий), а не DHT22 (белый), и что провод DATA не длиннее ~1 м.");
+}
+
+// ================== OLED: поиск дисплея на шине I2C ==================
+// display.begin() возвращает true даже без дисплея, поэтому сначала проверяем,
+// отвечает ли кто-то по адресу 0x3C / 0x3D.
+uint8_t scanI2C(int sda, int scl) {
+  Wire.end();
+  Wire.begin(sda, scl);
+  Wire.setClock(100000);
+  uint8_t oledAddr = 0;
+  int found = 0;
+  Serial.printf("I2C скан (SDA=%d, SCL=%d):", sda, scl);
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      Serial.printf(" 0x%02X", addr);
+      found++;
+      if ((addr == 0x3C || addr == 0x3D) && !oledAddr) oledAddr = addr;
+    }
+  }
+  Serial.println(found ? "" : " никого нет");
+  return oledAddr;
+}
+
+bool setupOled() {
+  uint8_t addr = scanI2C(PIN_SDA, PIN_SCL);
+  if (!addr) {
+    Serial.printf("OLED не найден на SDA=%d / SCL=%d. Проверьте: VCC->3V3, GND->GND, SDA->%d, SCL->%d\n",
+                  PIN_SDA, PIN_SCL, PIN_SDA, PIN_SCL);
+    return false;
+  }
+  if (!display.begin(SSD1306_SWITCHCAPVCC, addr)) {
+    Serial.println("OLED: не хватило памяти под буфер экрана");
+    return false;
+  }
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 0);
+  display.println("Greenhouse");
+  display.println("OLED OK");
+  display.display();
+  Serial.printf("OLED найден, адрес 0x%02X\n", addr);
+  return true;
 }
 
 // ================== SETUP / LOOP ==================
@@ -316,7 +396,6 @@ void setup() {
   // всё выключено с первой секунды
   pinMode(PIN_PUMP, OUTPUT);      digitalWrite(PIN_PUMP, LOW);
   pinMode(PIN_MIST, OUTPUT);      digitalWrite(PIN_MIST, LOW);
-  pinMode(PIN_HEATER, OUTPUT);    digitalWrite(PIN_HEATER, LOW);
   pinMode(PIN_WATER_PWR, OUTPUT); digitalWrite(PIN_WATER_PWR, LOW);
   ledcAttach(PIN_LED, 5000, 8);   ledcWrite(PIN_LED, 0);
   ledcAttach(PIN_FAN, 10000, 8);  ledcWrite(PIN_FAN, 0);
@@ -325,10 +404,8 @@ void setup() {
   delay(500);
   Serial.println("\n=== Greenhouse SCADA - ESP32 ===");
 
-  dht.begin();
-  Wire.begin(PIN_SDA, PIN_SCL);
-  oledOk = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
-  if (!oledOk) Serial.println("OLED не найден (SDA=21, SCL=22, адрес 0x3C)");
+  checkDht();
+  oledOk = setupOled();
 
   topicTelemetry = String(TOPIC_PREFIX) + "/telemetry";
   topicControl   = String(TOPIC_PREFIX) + "/control";

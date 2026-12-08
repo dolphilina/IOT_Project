@@ -827,7 +827,7 @@ textarea {
 
 .actuators-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -891,10 +891,6 @@ textarea {
   animation: pulsePump 1.1s ease-in-out infinite;
 }
 
-.actuator-card.is-on .act-svg--heater .wave {
-  animation: heatWave 1.2s ease-in-out infinite;
-}
-
 .actuator-card.is-on .act-svg--humidifier .mist {
   animation: mistFloat 1.4s ease-in-out infinite;
 }
@@ -919,16 +915,6 @@ textarea {
   50% {
     transform: translateY(2px);
     opacity: 0.72;
-  }
-}
-
-@keyframes heatWave {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-2.5px);
   }
 }
 

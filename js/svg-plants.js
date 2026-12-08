@@ -135,15 +135,6 @@
           '<path d="M20 28 C20 30.5 21.8 32.5 24 33" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
           '</svg>'
         );
-      case 'heater':
-        return (
-          '<svg class="act-svg act-svg--heater" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-          '<path class="wave wave-1" d="M15 34 C12 29 18 24 15 19 C13 15 15 12 16 10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' +
-          '<path class="wave wave-2" d="M24 34 C21 29 27 24 24 19 C22 15 24 12 25 10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' +
-          '<path class="wave wave-3" d="M33 34 C30 29 36 24 33 19 C31 15 33 12 34 10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' +
-          '<rect x="10" y="37" width="28" height="4" rx="2" fill="currentColor" fill-opacity="0.7"/>' +
-          '</svg>'
-        );
       case 'humidifier':
         return (
           '<svg class="act-svg act-svg--humidifier" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">' +
