@@ -116,6 +116,10 @@ textarea {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
   margin-bottom: 18px;
+  /* шапка со статусом подключения всегда видна при прокрутке */
+  position: sticky;
+  top: 8px;
+  z-index: 900;
 }
 
 .topbar-brand {
@@ -1756,6 +1760,18 @@ textarea {
 }
 
 @media (max-width: 820px) {
+  /* на телефоне шапка высокая, поэтому прилипает только значок статуса справа сверху */
+  .topbar {
+    position: static;
+  }
+  .conn-pill {
+    position: fixed;
+    top: 10px;
+    right: 12px;
+    z-index: 900;
+    box-shadow: var(--shadow-card);
+    background: var(--bg-card);
+  }
   .charts-grid {
     grid-template-columns: 1fr;
   }

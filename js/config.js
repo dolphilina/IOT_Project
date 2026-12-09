@@ -90,8 +90,8 @@
         label: 'Освещённость',
         shortLabel: 'Освещение',
         unit: '%',
-        hardware: 'Фоторезистор LDR',
-        gpio: 'GPIO 32',
+        hardware: 'По фитолампе (датчика нет)',
+        gpio: 'GPIO 25',
         min: 0,
         max: 100,
         decimals: 0,
@@ -116,7 +116,7 @@
         label: 'Увлажнитель',
         shortLabel: 'Туман',
         hardware: 'MOSFET #2 · Mist Maker',
-        gpio: 'GPIO 33',
+        gpio: 'GPIO 23',
         description: 'Ультразвуковой генератор тумана'
       },
       {
@@ -140,8 +140,8 @@
     DEFAULT_THRESHOLDS: {
       tempMin: 20,
       tempMax: 27,
-      humMin: 50,
-      humMax: 78,
+      humMin: 30,
+      humMax: 50,
       soilMin: 35,
       soilMax: 55,
       lightMin: 40,

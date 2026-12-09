@@ -54,19 +54,16 @@
       next.fan = false;
     }
 
-    // 3. Humidifier (GPIO 33)
+    // 3. Humidifier (GPIO 23)
     if (telemetry.airHumidity < thresholds.humMin) {
       next.humidifier = true;
-    } else if (telemetry.airHumidity >= thresholds.humMin + 8) {
+    } else if (telemetry.airHumidity >= thresholds.humMin + 10) {
       next.humidifier = false;
     }
 
-    // 4. Grow LED (GPIO 25)
-    if (telemetry.lightLevel < thresholds.lightMin) {
-      next.light = true;
-    } else if (telemetry.lightLevel >= thresholds.lightMin + 15) {
-      next.light = false;
-    }
+    // 4. Grow LED (GPIO 25): no light sensor, lamp follows schedule 8:00-22:00
+    var hour = new Date().getHours();
+    next.light = hour >= 8 && hour < 22;
 
     return next;
   }
@@ -111,13 +108,12 @@
     var act = GH.State.actuators;
 
     var ambientTemp = 22.8 + Math.sin(simPhase * 0.25) * 1.4;
-    var ambientLight = 58 + Math.sin(simPhase * 0.15) * 26;
 
     var nextTemp = cur.airTemp + (ambientTemp - cur.airTemp) * 0.05 + (Math.random() - 0.5) * 0.22;
     var nextHum = cur.airHumidity + (58 - cur.airHumidity) * 0.04 + (Math.random() - 0.5) * 0.8;
     var nextSoil = cur.soilMoisture - 0.35 + (Math.random() - 0.5) * 0.25;
     var nextWater = cur.waterLevel;
-    var nextLight = cur.lightLevel + (ambientLight - cur.lightLevel) * 0.12 + (Math.random() - 0.5) * 1.2;
+    var nextLight = act.light ? 100 : 0; // no light sensor: light level = lamp state
 
     if (act.fan) {
       nextTemp -= 0.4;
@@ -130,9 +126,6 @@
     if (act.humidifier) {
       nextHum += 2.8; // humidifier has its own reservoir, tank level is not used
     }
-    if (act.light) {
-      nextLight += (86 - nextLight) * 0.25;
-    }
 
     GH.State.updateTelemetry(
       {
@@ -140,7 +133,7 @@
         airHumidity: clamp(nextHum, 15, 98),
         soilMoisture: clamp(nextSoil, 5, 95),
         waterLevel: clamp(nextWater, 0, 100),
-        lightLevel: clamp(nextLight, 2, 100)
+        lightLevel: nextLight
       },
       true
     );

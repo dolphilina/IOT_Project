@@ -21,39 +21,40 @@ const char* TOPIC_PREFIX = "dolphilina/iot_greenhouse";
 const int PIN_SOIL      = 34;  // почва AOUT
 const int PIN_WATER     = 35;  // HW-038 S
 const int PIN_WATER_PWR = 27;  // HW-038 +
-const int PIN_LDR       = 32;  // фоторезистор
 const int PIN_DHT       = 4;   // DHT11 DATA
 const int PIN_SDA       = 21;  // OLED SDA
-const int PIN_SCL       = 22;  // OLED SCL
+const int PIN_SCL       = 22;  // OLED SCK
 const int PIN_PUMP      = 18;  // MOSFET насос
-const int PIN_MIST      = 23;  // MOSFET увлажнитель (в README сайта указан 33)
+const int PIN_MIST      = 23;  // MOSFET увлажнитель
 const int PIN_LED       = 25;  // MOSFET LED-лента
 const int PIN_FAN       = 26;  // MOSFET кулер
 
 // ================== 4. КАЛИБРОВКА (сырые значения из монитора) ==================
 const int SOIL_DRY_RAW    = 3200;  // датчик почвы в воздухе
 const int SOIL_WET_RAW    = 1300;  // датчик почвы в стакане воды
-const int WATER_EMPTY_RAW = 400;   // HW-038 сухой
-const int WATER_FULL_RAW  = 2000;  // HW-038 опущен в воду до верха дорожек
-const int LIGHT_DARK_RAW  = 100;   // фоторезистор закрыт рукой
-const int LIGHT_BRIGHT_RAW = 3500; // фоторезистор под ярким светом
+const int WATER_EMPTY_RAW = 150;   // HW-038 сухой (было 400 - датчик не замечал мелкую воду)
+const int WATER_FULL_RAW  = 1000;  // HW-038: 100% достигается раньше (было 1600)
 
 // ================== 5. БЕЗОПАСНОСТЬ И ВРЕМЯ ==================
 const unsigned long PUMP_PULSE_MS      = 2000;              // один импульс полива
 const unsigned long PUMP_SOAK_MS       = 60000;             // пауза между импульсами (впитывание)
-const int           PUMP_MAX_PULSES    = 5;                 // макс. импульсов за один цикл
+const int           PUMP_MAX_PULSES    = 5;             
+    // макс. импульсов за один цикл
 const unsigned long PUMP_CYCLE_PAUSE_MS = 30UL * 60 * 1000; // между циклами полива
 const unsigned long PUMP_MANUAL_MAX_MS = 10000;             // ручной полив не дольше 10 с
-const int LAMP_BRIGHTNESS  = 200;   // 0..255
+const int LAMP_BRIGHTNESS  = 255;   // 0..255 (255 = максимум, лента горит без ШИМ)
 const int LAMP_START_HOUR  = 8;     // лампа работает только с 8:00
 const int LAMP_END_HOUR    = 22;    // до 22:00
+const unsigned long MIST_ON_MS  = 30000;  // увлажнитель в авто: работает 30 с (было 10 с)
+const unsigned long MIST_OFF_MS = 10000;  // ...и отдыхает 10 с (было 30 с). 0 = работает без пауз
+const int           MIST_BAND   = 10;     // увлажняет до humMin + 10% (было +8%)
 const unsigned long SENSOR_PERIOD_MS    = 2500;
 const unsigned long TELEMETRY_PERIOD_MS = 5000;
 
 // ================== УСТАВКИ (приходят с сайта, это значения по умолчанию) ==================
 struct Thresholds {
   float tempMin = 20, tempMax = 27;
-  float humMin = 50, humMax = 78;
+  float humMin = 30, humMax = 50;
   float soilMin = 35, soilMax = 55;
   float lightMin = 40, waterMinSafe = 15;
 } th;
@@ -72,7 +73,7 @@ String topicTelemetry, topicControl, topicStatus;
 // ================== СОСТОЯНИЕ ==================
 float airTemp = NAN, airHum = NAN;
 bool dhtOk = false, oledOk = false;
-int soilRaw = 0, waterRaw = 0, ldrRaw = 0;
+int soilRaw = 0, waterRaw = 0;
 int soilPct = 0, waterPct = 0, lightPct = 0;
 bool autoMode = true;
 
@@ -107,34 +108,49 @@ int toPct(int raw, int raw0, int raw100) {
   return constrain(map(raw, raw0, raw100, 0, 100), 0, 100);
 }
 
+// DHT11 опрашивается отдельно, раз в секунду (быстрее он не умеет).
+// Одиночный сбой не сбрасывает показания: датчик считается потерянным
+// только после 5 неудач подряд, тогда его переинициализируем и ищем дальше.
+const unsigned long DHT_PERIOD_MS = 1000;
+unsigned long lastDht = 0;
+int dhtFails = 0;
+
+void readDht() {
+  float t = dht.readTemperature(false, true);   // true = не брать кэш библиотеки
+  float h = dht.readHumidity();                  // значение из того же чтения
+  if (!isnan(t) && !isnan(h)) {
+    if (!dhtOk) Serial.printf("DHT11 найден: T=%.1f H=%.0f\n", t, h);
+    airTemp = t; airHum = h; dhtOk = true; dhtFails = 0;
+    return;
+  }
+  dhtFails++;
+  if (dhtFails == 5) {
+    dhtOk = false;
+    Serial.println("DHT11 не отвечает 5 с, переподключаю и ищу каждую секунду...");
+  }
+  if (dhtFails >= 5 && dhtFails % 10 == 5) dht.begin();   // переинициализация раз в 10 с
+}
+
 void readSensors() {
-  float t = dht.readTemperature();
-  float h = dht.readHumidity();
-  if (isnan(t) || isnan(h)) dhtOk = false;
-  else { airTemp = t; airHum = h; dhtOk = true; }
 
   soilRaw = readAvg(PIN_SOIL);
   soilPct = toPct(soilRaw, SOIL_DRY_RAW, SOIL_WET_RAW);
 
   digitalWrite(PIN_WATER_PWR, HIGH);   // питание HW-038 только на время замера
-  delay(20);
-  waterRaw = readAvg(PIN_WATER);
+  delay(50);                           // даём датчику установиться
+  int waterNow = readAvg(PIN_WATER);
   digitalWrite(PIN_WATER_PWR, LOW);
-  waterPct = toPct(waterRaw, WATER_EMPTY_RAW, WATER_FULL_RAW);
+  // Сглаживание во времени: гасит рябь воды и шум АЦП.
+  static float waterSmooth = -1;
+  waterSmooth = (waterSmooth < 0) ? waterNow : waterSmooth * 0.7f + waterNow * 0.3f;
+  waterRaw = (int)roundf(waterSmooth);
+  // HW-038 нелинейный: первые миллиметры воды дают слабый сигнал.
+  // Корень делает датчик чувствительнее у дна: 10% линейных -> 32%.
+  int waterLin = toPct(waterRaw, WATER_EMPTY_RAW, WATER_FULL_RAW);
+  waterPct = (int)roundf(sqrtf(waterLin / 100.0f) * 100.0f);
 
-  // Сглаживание во времени: новое значение даёт 25%, накопленное - 75%
-  // (реакция на реальное изменение света ~10 с, одиночные скачки гасятся).
-  static float ldrSmooth = -1;
-  int ldrNow = readAvg(PIN_LDR);
-  ldrSmooth = (ldrSmooth < 0) ? ldrNow : ldrSmooth * 0.75f + ldrNow * 0.25f;
-  ldrRaw = (int)roundf(ldrSmooth);
-  // Фоторезистор нелинейный: при слабом свете сырое значение почти не растёт.
-  // Корень "растягивает" нижний диапазон: 10% линейных -> 32%, 25% -> 50%.
-  int lightLin = toPct(ldrRaw, LIGHT_DARK_RAW, LIGHT_BRIGHT_RAW);
-  lightPct = (int)roundf(sqrtf(lightLin / 100.0f) * 100.0f);
-
-  Serial.printf("T=%.1f H=%.0f | soil raw=%d %d%% | water raw=%d %d%% | light raw=%d %d%% | %s | P=%d M=%d L=%d F=%d\n",
-                airTemp, airHum, soilRaw, soilPct, waterRaw, waterPct, ldrRaw, lightPct,
+  Serial.printf("T=%.1f H=%.0f | soil raw=%d %d%% | water raw=%d %d%% | light=%d%% | %s | P=%d M=%d L=%d F=%d\n",
+                airTemp, airHum, soilRaw, soilPct, waterRaw, waterPct, lightPct,
                 autoMode ? "AUTO" : "MANUAL", out.pump, out.humidifier, out.light, out.fan);
 }
 
@@ -197,12 +213,11 @@ void autoClimate() {
     else if (airTemp <= th.tempMax - 2 && airHum <= th.humMax - 5) fanWanted = false;
 
     if (airHum < th.humMin) mistWanted = true;
-    else if (airHum >= th.humMin + 8) mistWanted = false;
+    else if (airHum >= th.humMin + MIST_BAND) mistWanted = false;
   }
 
-  if (!lampHoursNow()) lightWanted = false;
-  else if (lightPct < th.lightMin) lightWanted = true;
-  else if (lightPct >= th.lightMin + 15) lightWanted = false;
+  // Фоторезистора нет: в авто лампа просто горит по расписанию.
+  lightWanted = lampHoursNow();
 }
 
 void manualClimate() {
@@ -213,11 +228,15 @@ void manualClimate() {
 
 // ================== ВЫХОДЫ + БЛОКИРОВКИ ==================
 void applyOutputs() {
-  bool mistPulse = (millis() % 40000UL) < 10000UL;   // туман: 10 с работа / 30 с пауза
+  // В авто туман работает циклами MIST_ON_MS / MIST_OFF_MS, чтобы не залить теплицу.
+  // В ручном режиме - непрерывно, пока включён тумблер на сайте.
+  bool mistPulse = !autoMode || MIST_OFF_MS == 0 ||
+                   (millis() % (MIST_ON_MS + MIST_OFF_MS)) < MIST_ON_MS;
 
   out.pump       = pumpOn;
   out.humidifier = mistWanted && mistPulse && !pumpOn;   // уровень воды не влияет
   out.light      = lightWanted && !pumpOn;          // ток powerbank: лента гаснет на время полива
+  lightPct       = out.light ? 100 : 0;             // фоторезистора нет: освещённость = состояние лампы
   out.fan        = fanWanted && !out.humidifier;
 
   digitalWrite(PIN_PUMP,   out.pump ? HIGH : LOW);
@@ -412,6 +431,10 @@ void setup() {
   topicStatus    = String(TOPIC_PREFIX) + "/status";
 
   WiFi.mode(WIFI_STA);
+  // Пониженная мощность передатчика: меньше всплески тока при отправке данных,
+  // меньше просадка 3.3V -> LED-лента не мигает. Если Wi-Fi стал рваться,
+  // поднимите до WIFI_POWER_15dBm (по умолчанию было 19.5 dBm).
+  WiFi.setTxPower(WIFI_POWER_11dBm);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.print("WiFi");
   unsigned long start = millis();
@@ -430,11 +453,23 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 
+  if (now - lastDht >= DHT_PERIOD_MS) {
+    lastDht = now;
+    readDht();
+  }
+
   if (now - lastSensors >= SENSOR_PERIOD_MS) {
     lastSensors = now;
     readSensors();
     if (autoMode) autoClimate(); else manualClimate();
     updateDisplay();
+  }
+
+  // Дисплей не нашёлся при запуске (плохой контакт, просадка питания) - ищем снова раз в 15 с.
+  static unsigned long lastOledTry = 0;
+  if (!oledOk && now - lastOledTry >= 15000) {
+    lastOledTry = now;
+    oledOk = setupOled();
   }
 
   updatePump();
