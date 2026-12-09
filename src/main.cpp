@@ -216,7 +216,7 @@ void autoClimate() {
     else if (airHum >= th.humMin + MIST_BAND) mistWanted = false;
   }
 
-  // Фоторезистора нет: в авто лампа просто горит по расписанию.
+  // В авто фитолампа горит по расписанию.
   lightWanted = lampHoursNow();
 }
 
@@ -236,7 +236,7 @@ void applyOutputs() {
   out.pump       = pumpOn;
   out.humidifier = mistWanted && mistPulse && !pumpOn;   // уровень воды не влияет
   out.light      = lightWanted && !pumpOn;          // ток powerbank: лента гаснет на время полива
-  lightPct       = out.light ? 100 : 0;             // фоторезистора нет: освещённость = состояние лампы
+  lightPct       = out.light ? 100 : 0;             // освещённость рассчитывается по состоянию фитолампы
   out.fan        = fanWanted && !out.humidifier;
 
   digitalWrite(PIN_PUMP,   out.pump ? HIGH : LOW);

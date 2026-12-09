@@ -90,7 +90,7 @@
         label: 'Освещённость',
         shortLabel: 'Освещение',
         unit: '%',
-        hardware: 'По фитолампе (датчика нет)',
+        hardware: 'Расчёт по фитолампе',
         gpio: 'GPIO 25',
         min: 0,
         max: 100,
