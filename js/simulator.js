@@ -113,7 +113,9 @@
     var nextHum = cur.airHumidity + (58 - cur.airHumidity) * 0.04 + (Math.random() - 0.5) * 0.8;
     var nextSoil = cur.soilMoisture - 0.35 + (Math.random() - 0.5) * 0.25;
     var nextWater = cur.waterLevel;
-    var nextLight = act.light ? 100 : 0; // no light sensor: light level = lamp state
+    // light level estimated from the grow lamp: rises to 100% when on, falls to 20% background when off
+    var lightTarget = act.light ? 100 : 20;
+    var nextLight = cur.lightLevel + (lightTarget - cur.lightLevel) * (act.light ? 0.35 : 0.25);
 
     if (act.fan) {
       nextTemp -= 0.4;
@@ -133,7 +135,7 @@
         airHumidity: clamp(nextHum, 15, 98),
         soilMoisture: clamp(nextSoil, 5, 95),
         waterLevel: clamp(nextWater, 0, 100),
-        lightLevel: nextLight
+        lightLevel: clamp(nextLight, 0, 100)
       },
       true
     );

@@ -36,10 +36,10 @@ const int WATER_EMPTY_RAW = 150;   // HW-038 сухой (было 400 - датч
 const int WATER_FULL_RAW  = 1000;  // HW-038: 100% достигается раньше (было 1600)
 
 // ================== 5. БЕЗОПАСНОСТЬ И ВРЕМЯ ==================
-const unsigned long PUMP_PULSE_MS      = 2000;              // один импульс полива
+// Насос мощный: в авто за один цикл полива - ОДИН короткий рывок, потом пауза PUMP_CYCLE_PAUSE_MS.
+const unsigned long PUMP_PULSE_MS      = 700;               // длина рывка, мс (было 2000)
 const unsigned long PUMP_SOAK_MS       = 60000;             // пауза между импульсами (впитывание)
-const int           PUMP_MAX_PULSES    = 5;             
-    // макс. импульсов за один цикл
+const int           PUMP_MAX_PULSES    = 1;                 // импульсов за цикл (было 5)
 const unsigned long PUMP_CYCLE_PAUSE_MS = 30UL * 60 * 1000; // между циклами полива
 const unsigned long PUMP_MANUAL_MAX_MS = 10000;             // ручной полив не дольше 10 с
 const int LAMP_BRIGHTNESS  = 255;   // 0..255 (255 = максимум, лента горит без ШИМ)
@@ -226,6 +226,26 @@ void manualClimate() {
   lightWanted  = manualCmd.light;
 }
 
+// ================== ОСВЕЩЁННОСТЬ (расчёт по фитолампе) ==================
+// Плавная модель: лампа включилась -> уровень растёт к 100%,
+// выключилась -> опускается к фоновым 20%. Звено первого порядка.
+const float LIGHT_ON_PCT   = 100.0f;
+const float LIGHT_BASE_PCT = 20.0f;   // фон, когда лампа выключена
+const float LIGHT_RISE_S   = 4.0f;    // постоянная времени разгорания, с
+const float LIGHT_FALL_S   = 6.0f;    // постоянная времени затухания, с
+
+void updateLightModel() {
+  static float level = LIGHT_BASE_PCT;
+  static unsigned long last = millis();
+  unsigned long now = millis();
+  float dt = (now - last) / 1000.0f;
+  last = now;
+  float target = out.light ? LIGHT_ON_PCT : LIGHT_BASE_PCT;
+  float tau = out.light ? LIGHT_RISE_S : LIGHT_FALL_S;
+  level += (target - level) * (1.0f - expf(-dt / tau));
+  lightPct = (int)roundf(level);
+}
+
 // ================== ВЫХОДЫ + БЛОКИРОВКИ ==================
 void applyOutputs() {
   // В авто туман работает циклами MIST_ON_MS / MIST_OFF_MS, чтобы не залить теплицу.
@@ -236,7 +256,7 @@ void applyOutputs() {
   out.pump       = pumpOn;
   out.humidifier = mistWanted && mistPulse && !pumpOn;   // уровень воды не влияет
   out.light      = lightWanted && !pumpOn;          // ток powerbank: лента гаснет на время полива
-  lightPct       = out.light ? 100 : 0;             // освещённость рассчитывается по состоянию фитолампы
+  updateLightModel();                               // освещённость рассчитывается по состоянию фитолампы
   out.fan        = fanWanted && !out.humidifier;
 
   digitalWrite(PIN_PUMP,   out.pump ? HIGH : LOW);
