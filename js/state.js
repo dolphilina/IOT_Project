@@ -173,6 +173,13 @@
 
     scoreToStatus: scoreToStatus,
 
+    // Wi-Fi networks reported by ESP32 (names only): { networks: [{ssid, builtin}], current, rssi }
+    espWifi: null,
+
+    notify: function (eventName, payload) {
+      emit(eventName, payload);
+    },
+
     subscribe: function (eventName, callback) {
       if (!listeners[eventName]) listeners[eventName] = [];
       listeners[eventName].push(callback);

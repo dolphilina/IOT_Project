@@ -556,6 +556,74 @@ textarea {
   transition: width 0.35s ease;
 }
 
+.plant-care-norms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0 4px;
+}
+
+.plant-care-norms span {
+  font-size: 0.72rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-card-alt);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.plant-care-now {
+  font-size: 0.8rem;
+  margin-bottom: 4px;
+}
+
+.care-ok {
+  color: var(--accent);
+}
+
+.care-warn {
+  color: var(--amber);
+}
+
+.care-info {
+  color: var(--cyan);
+}
+
+.care-more {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.pm-care h4 {
+  margin: 12px 0 6px;
+  font-size: 0.85rem;
+}
+
+.care-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.care-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.care-table td:first-child {
+  color: var(--text-muted);
+  width: 45%;
+}
+
+.care-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.82rem;
+  display: grid;
+  gap: 3px;
+}
+
 .plant-diag-snippet {
   font-size: 0.77rem;
   color: var(--text-muted);
@@ -1641,6 +1709,50 @@ textarea {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+}
+
+.wifi-warning {
+  color: var(--amber, #d97706);
+}
+
+.wifi-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.wifi-item,
+.wifi-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.wifi-empty {
+  color: var(--text-muted);
+}
+
+.wifi-name {
+  font-weight: 600;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wifi-tag {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.act-dose-btn {
+  white-space: nowrap;
 }
 
 .mqtt-actions-row {

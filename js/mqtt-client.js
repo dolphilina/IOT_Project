@@ -47,11 +47,33 @@
     GH.State.setConnection({ espOnline: true });
     GH.State.updateTelemetry(next, true);
 
-    if (GH.State.mode === 'auto' && GH.Controller) {
-      GH.Controller.applyAutoIfEnabled();
-    } else if (data.actuators && typeof data.actuators === 'object') {
+    // ESP32 runs the automation itself; the site shows what is really switched on.
+    if (data.actuators && typeof data.actuators === 'object') {
       GH.State.setAllActuators(data.actuators, true);
     }
+  }
+
+  function handleCmdAck(rawText) {
+    var ack;
+    try {
+      ack = JSON.parse(rawText);
+    } catch (e) {
+      return;
+    }
+    if (!ack || ack.cmd !== 'dose') return;
+    GH.State.notify('doseResult', ack);
+  }
+
+  function handleWifiList(rawText) {
+    var data;
+    try {
+      data = JSON.parse(rawText);
+    } catch (e) {
+      return;
+    }
+    if (!data || !Array.isArray(data.networks)) return;
+    GH.State.espWifi = data;
+    GH.State.notify('espWifi', data);
   }
 
   function handleStatusMessage(rawText) {
@@ -150,11 +172,19 @@
         message: 'Подключено · топик ' + currentPrefix + '/#'
       });
       GH.State.addLog('ok', 'MQTT подключён (' + currentPrefix + ')');
-      client.subscribe([currentPrefix + '/telemetry', currentPrefix + '/status'], function (err) {
-        if (err) {
-          GH.State.addLog('alert', 'Ошибка подписки MQTT: ' + err.message);
+      client.subscribe(
+        [
+          currentPrefix + '/telemetry',
+          currentPrefix + '/status',
+          currentPrefix + '/cmd/ack',
+          currentPrefix + '/wifi/list'
+        ],
+        function (err) {
+          if (err) {
+            GH.State.addLog('alert', 'Ошибка подписки MQTT: ' + err.message);
+          }
         }
-      });
+      );
       publishControl();
     });
 
@@ -164,6 +194,10 @@
         handleTelemetryMessage(text);
       } else if (topic === currentPrefix + '/status') {
         handleStatusMessage(text);
+      } else if (topic === currentPrefix + '/cmd/ack') {
+        handleCmdAck(text);
+      } else if (topic === currentPrefix + '/wifi/list') {
+        handleWifiList(text);
       }
     });
 
@@ -211,9 +245,43 @@
     }
   }
 
+  function publishJson(subTopic, obj) {
+    if (!client || !client.connected || GH.State.settings.source !== 'mqtt') {
+      return false;
+    }
+    try {
+      client.publish(currentPrefix + '/' + subTopic, JSON.stringify(obj), { retain: false, qos: 0 });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // One portion of water (pump runs ~1 s on ESP32, lamp is switched off for that time)
+  function sendDose() {
+    return publishJson('cmd', { cmd: 'dose', ts: Date.now() });
+  }
+
+  // Wi-Fi network management on ESP32 (stored in the board's flash memory)
+  function addWifiNetwork(ssid, pass) {
+    return publishJson('wifi/set', { action: 'add', ssid: ssid, pass: pass });
+  }
+
+  function removeWifiNetwork(ssid) {
+    return publishJson('wifi/set', { action: 'remove', ssid: ssid });
+  }
+
+  function isConnected() {
+    return Boolean(client && client.connected && GH.State.settings.source === 'mqtt');
+  }
+
   GH.Mqtt = {
     connect: connect,
     disconnect: disconnect,
-    publishControl: publishControl
+    publishControl: publishControl,
+    sendDose: sendDose,
+    addWifiNetwork: addWifiNetwork,
+    removeWifiNetwork: removeWifiNetwork,
+    isConnected: isConnected
   };
 })();

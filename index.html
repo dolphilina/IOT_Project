@@ -8,19 +8,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=10" />
+  <link rel="stylesheet" href="css/style.css?v=11" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
-  <script src="js/config.js?v=10" defer></script>
-  <script src="js/state.js?v=10" defer></script>
-  <script src="js/svg-plants.js?v=10" defer></script>
-  <script src="js/simulator.js?v=10" defer></script>
-  <script src="js/mqtt-client.js?v=10" defer></script>
-  <script src="js/charts.js?v=10" defer></script>
-  <script src="js/ai-vision.js?v=10" defer></script>
-  <script src="js/supabase-client.js?v=10" defer></script>
-  <script src="js/app.js?v=10" defer></script>
+  <script src="js/config.js?v=11" defer></script>
+  <script src="js/state.js?v=11" defer></script>
+  <script src="js/svg-plants.js?v=11" defer></script>
+  <script src="js/simulator.js?v=11" defer></script>
+  <script src="js/mqtt-client.js?v=11" defer></script>
+  <script src="js/charts.js?v=11" defer></script>
+  <script src="js/ai-vision.js?v=11" defer></script>
+  <script src="js/plant-care.js?v=11" defer></script>
+  <script src="js/supabase-client.js?v=11" defer></script>
+  <script src="js/app.js?v=11" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -436,6 +437,31 @@
         </div>
 
         <div class="settings-section">
+          <h3>Сети Wi-Fi для ESP32</h3>
+          <p class="section-hint">
+            ESP32 хранит до 6 сетей в своей памяти и сама подключается к той, что рядом и ловит лучше. Добавлять и удалять сети можно, пока плата на связи. Пароли не сохраняются ни на сайте, ни в базе данных.
+          </p>
+          <p class="section-hint wifi-warning">
+            Пароль уходит на плату через тот же публичный MQTT-брокер, что и команды, без шифрования. Не добавляйте сюда сети, пароль от которых нельзя показывать посторонним.
+          </p>
+          <ul class="wifi-list" id="wifi-list"></ul>
+          <div class="form-grid-2">
+            <label class="field">
+              <span>Имя сети (SSID, только 2.4 ГГц)</span>
+              <input type="text" id="wifi-ssid" maxlength="32" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Пароль</span>
+              <input type="password" id="wifi-pass" maxlength="63" autocomplete="new-password" />
+            </label>
+          </div>
+          <div class="mqtt-actions-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-wifi-add" disabled>Добавить на ESP32</button>
+            <span class="mono-tag" id="wifi-status">Статус: --</span>
+          </div>
+        </div>
+
+        <div class="settings-section">
           <h3>Google Gemini Vision API (диагностика по фото)</h3>
           <p class="section-hint">
             Ключ хранится <strong>только локально в вашем браузере</strong> (<code>localStorage</code>) и никогда не отправляется в репозиторий GitHub. Получить бесплатный ключ можно в <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.
@@ -495,6 +521,7 @@
               <p id="pm-last-diagnosis"></p>
             </div>
           </div>
+          <div class="pm-care" id="pm-care" hidden></div>
 
           <label class="field">
             <span>Название растения *</span>

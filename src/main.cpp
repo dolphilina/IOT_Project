@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <Preferences.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <Wire.h>
@@ -9,6 +10,8 @@
 #include <time.h>
 
 // ================== 1. WI-FI (только 2.4 ГГц!) ==================
+// Сеть из secrets.h - встроенная запасная. Остальные сети добавляются с сайта
+// (Настройки -> Сети Wi-Fi для ESP32) и хранятся в памяти платы.
 #include "secrets.h"
 const char* WIFI_SSID = SECRET_SSID;
 const char* WIFI_PASS = SECRET_PASS;
@@ -32,24 +35,32 @@ const int PIN_FAN       = 26;  // MOSFET кулер
 // ================== 4. КАЛИБРОВКА (сырые значения из монитора) ==================
 const int SOIL_DRY_RAW    = 3200;  // датчик почвы в воздухе
 const int SOIL_WET_RAW    = 1300;  // датчик почвы в стакане воды
-const int WATER_EMPTY_RAW = 150;   // HW-038 сухой (было 400 - датчик не замечал мелкую воду)
+const int WATER_EMPTY_RAW = 150;   // HW-038 сухой
 const int WATER_FULL_RAW  = 1000;  // HW-038: 100% достигается раньше (было 1600)
 
 // ================== 5. БЕЗОПАСНОСТЬ И ВРЕМЯ ==================
-// Насос мощный: в авто за один цикл полива - ОДИН короткий рывок, потом пауза PUMP_CYCLE_PAUSE_MS.
-const unsigned long PUMP_PULSE_MS      = 700;               // длина рывка, мс (было 2000)
-const unsigned long PUMP_SOAK_MS       = 60000;             // пауза между импульсами (впитывание)
-const int           PUMP_MAX_PULSES    = 1;                 // импульсов за цикл (было 5)
-const unsigned long PUMP_CYCLE_PAUSE_MS = 30UL * 60 * 1000; // между циклами полива
-const unsigned long PUMP_MANUAL_MAX_MS = 10000;             // ручной полив не дольше 10 с
-const int LAMP_BRIGHTNESS  = 255;   // 0..255 (255 = максимум, лента горит без ШИМ)
+// Насос мощный: одна порция = один короткий рывок. В авто за цикл полива - одна порция,
+// потом пауза PUMP_CYCLE_PAUSE_MS. С сайта порция подаётся кнопкой "Подать порцию воды".
+const unsigned long PUMP_PULSE_MS       = 1000;              // длина порции, мс
+const unsigned long PUMP_LIGHT_LEAD_MS  = 400;               // лампа гаснет за 0.4 с до насоса
+const unsigned long PUMP_SOAK_MS        = 60000;             // пауза между импульсами (впитывание)
+const int           PUMP_MAX_PULSES     = 1;                 // порций за цикл авто-полива
+const unsigned long PUMP_CYCLE_PAUSE_MS = 30UL * 60 * 1000;  // между циклами авто-полива
 const int LAMP_START_HOUR  = 8;     // лампа работает только с 8:00
 const int LAMP_END_HOUR    = 22;    // до 22:00
-const unsigned long MIST_ON_MS  = 30000;  // увлажнитель в авто: работает 30 с (было 10 с)
-const unsigned long MIST_OFF_MS = 10000;  // ...и отдыхает 10 с (было 30 с). 0 = работает без пауз
-const int           MIST_BAND   = 10;     // увлажняет до humMin + 10% (было +8%)
+const unsigned long MIST_ON_MS  = 30000;  // увлажнитель в авто: работает 30 с
+const unsigned long MIST_OFF_MS = 10000;  // ...и отдыхает 10 с. 0 = работает без пауз
+const int           MIST_BAND   = 10;     // увлажняет до humMin + 10%
+const unsigned long FAN_MIN_SWITCH_MS = 15000;  // вентилятор в авто не переключается чаще раза в 15 с
 const unsigned long SENSOR_PERIOD_MS    = 2500;
 const unsigned long TELEMETRY_PERIOD_MS = 5000;
+const unsigned long DISPLAY_PERIOD_MS   = 500;
+
+// Wi-Fi: поиск не блокирует работу. Пока идёт поиск, на экране только он,
+// в остальное время - обычные показатели (теплица работает и без интернета).
+const unsigned long WIFI_SCAN_TIMEOUT_MS    = 15000;
+const unsigned long WIFI_CONNECT_TIMEOUT_MS = 12000;  // на одну сеть
+const unsigned long WIFI_RETRY_MS           = 60000;  // повторный поиск, если не подключились
 
 // ================== УСТАВКИ (приходят с сайта, это значения по умолчанию) ==================
 struct Thresholds {
@@ -68,7 +79,8 @@ DHT dht(PIN_DHT, DHT11);
 Adafruit_SSD1306 display(128, 64, &Wire, -1);
 WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
-String topicTelemetry, topicControl, topicStatus;
+Preferences prefs;
+String topicTelemetry, topicControl, topicStatus, topicCmd, topicCmdAck, topicWifiSet, topicWifiList;
 
 // ================== СОСТОЯНИЕ ==================
 float airTemp = NAN, airHum = NAN;
@@ -77,15 +89,9 @@ int soilRaw = 0, waterRaw = 0;
 int soilPct = 0, waterPct = 0, lightPct = 0;
 bool autoMode = true;
 
-bool pumpOn = false;
-unsigned long pumpOffAt = 0, lastPulseEnd = 0, lastCycleEnd = 0;
-bool wateringCycle = false, everCycled = false;
-int pulses = 0;
-bool prevManualPump = false;
-
 bool fanWanted = false, mistWanted = false, lightWanted = false;
 
-unsigned long lastSensors = 0, lastTelemetry = 0, lastMqttTry = 0, lastWifiTry = 0;
+unsigned long lastSensors = 0, lastTelemetry = 0, lastMqttTry = 0, lastDisplay = 0;
 
 // ================== ДАТЧИКИ ==================
 // 24 замера за ~40 мс (2 периода мерцания ламп 50 Гц), сортируем,
@@ -132,7 +138,6 @@ void readDht() {
 }
 
 void readSensors() {
-
   soilRaw = readAvg(PIN_SOIL);
   soilPct = toPct(soilRaw, SOIL_DRY_RAW, SOIL_WET_RAW);
 
@@ -163,19 +168,37 @@ bool lampHoursNow() {
 }
 
 // ================== НАСОС ==================
-void startPump(unsigned long durationMs) {
-  if (lowWater()) return;
-  pumpOn = true;
-  pumpOffAt = millis() + durationMs;
+// Порция воды: сначала гасим лампу (насосу нужен весь ток), через 0.4 с включаем насос
+// на PUMP_PULSE_MS, потом всё возвращается как было.
+enum PumpState { PUMP_IDLE, PUMP_PREP, PUMP_RUN };
+PumpState pumpState = PUMP_IDLE;
+unsigned long pumpT = 0, pumpDur = 0, lastPulseEnd = 0, lastCycleEnd = 0;
+bool wateringCycle = false, everCycled = false;
+int pulses = 0;
+
+bool requestPump(unsigned long durationMs) {
+  if (lowWater() || pumpState != PUMP_IDLE) return false;
+  pumpState = PUMP_PREP;
+  pumpDur = durationMs;
+  pumpT = millis();
+  return true;
 }
 
 void stopPump() {
-  if (pumpOn) lastPulseEnd = millis();
-  pumpOn = false;
+  if (pumpState == PUMP_RUN) lastPulseEnd = millis();
+  pumpState = PUMP_IDLE;
 }
 
 void updatePump() {
-  if (pumpOn && ((long)(millis() - pumpOffAt) >= 0 || lowWater())) stopPump();
+  unsigned long now = millis();
+  if (pumpState == PUMP_PREP && now - pumpT >= PUMP_LIGHT_LEAD_MS) {
+    if (lowWater()) { pumpState = PUMP_IDLE; return; }
+    pumpState = PUMP_RUN;
+    pumpT = now;
+    Serial.println("Насос: порция воды");
+  } else if (pumpState == PUMP_RUN && (now - pumpT >= pumpDur || lowWater())) {
+    stopPump();
+  }
 }
 
 void autoPump() {
@@ -187,21 +210,14 @@ void autoPump() {
     wateringCycle = true;
     pulses = 0;
   }
-  if (wateringCycle && (soilPct >= th.soilMax || pulses >= PUMP_MAX_PULSES)) {
+  if (wateringCycle && pumpState == PUMP_IDLE && (soilPct >= th.soilMax || pulses >= PUMP_MAX_PULSES)) {
     wateringCycle = false;
     everCycled = true;
     lastCycleEnd = now;
   }
-  if (wateringCycle && !pumpOn && (pulses == 0 || now - lastPulseEnd >= PUMP_SOAK_MS)) {
-    startPump(PUMP_PULSE_MS);
-    pulses++;
+  if (wateringCycle && pumpState == PUMP_IDLE && (pulses == 0 || now - lastPulseEnd >= PUMP_SOAK_MS)) {
+    if (requestPump(PUMP_PULSE_MS)) pulses++;
   }
-}
-
-void manualPump() {
-  if (manualCmd.pump && !prevManualPump) startPump(PUMP_MANUAL_MAX_MS);  // нажали "вкл"
-  if (!manualCmd.pump && pumpOn) stopPump();                             // нажали "выкл"
-  prevManualPump = manualCmd.pump;
 }
 
 // ================== АВТОМАТИКА (как на сайте) ==================
@@ -248,40 +264,200 @@ void updateLightModel() {
 
 // ================== ВЫХОДЫ + БЛОКИРОВКИ ==================
 void applyOutputs() {
+  unsigned long now = millis();
   // В авто туман работает циклами MIST_ON_MS / MIST_OFF_MS, чтобы не залить теплицу.
   // В ручном режиме - непрерывно, пока включён тумблер на сайте.
   bool mistPulse = !autoMode || MIST_OFF_MS == 0 ||
-                   (millis() % (MIST_ON_MS + MIST_OFF_MS)) < MIST_ON_MS;
+                   (now % (MIST_ON_MS + MIST_OFF_MS)) < MIST_ON_MS;
+  bool pumpBusy = pumpState != PUMP_IDLE;   // готовим насос или он работает
 
-  out.pump       = pumpOn;
-  out.humidifier = mistWanted && mistPulse && !pumpOn;   // уровень воды не влияет
-  out.light      = lightWanted && !pumpOn;          // ток powerbank: лента гаснет на время полива
-  updateLightModel();                               // освещённость рассчитывается по состоянию фитолампы
-  out.fan        = fanWanted && !out.humidifier;
+  out.pump       = pumpState == PUMP_RUN;
+  out.humidifier = mistWanted && mistPulse && !out.pump;  // уровень воды не влияет
+  out.light      = lightWanted && !pumpBusy;               // лампа уступает ток насосу
+  updateLightModel();                                      // освещённость рассчитывается по фитолампе
 
-  digitalWrite(PIN_PUMP,   out.pump ? HIGH : LOW);
-  digitalWrite(PIN_MIST,   out.humidifier ? HIGH : LOW);
-  ledcWrite(PIN_LED, out.light ? LAMP_BRIGHTNESS : 0);
-  ledcWrite(PIN_FAN, out.fan ? 255 : 0);
+  // Вентилятор: в авто не чаще раза в FAN_MIN_SWITCH_MS, чтобы не дёргался
+  // на границе порогов и при циклах увлажнителя. В ручном - сразу по команде.
+  bool fanTarget = fanWanted && !out.humidifier;
+  static unsigned long fanChangedAt = 0;
+  if (fanTarget != out.fan && (!autoMode || now - fanChangedAt >= FAN_MIN_SWITCH_MS)) {
+    out.fan = fanTarget;
+    fanChangedAt = now;
+    Serial.printf("Вентилятор: %s (%s)\n", out.fan ? "ВКЛ" : "ВЫКЛ", autoMode ? "авто" : "команда с сайта");
+  }
+
+  // Все выходы - простые цифровые HIGH/LOW, без ШИМ.
+  digitalWrite(PIN_PUMP, out.pump ? HIGH : LOW);
+  digitalWrite(PIN_MIST, out.humidifier ? HIGH : LOW);
+  digitalWrite(PIN_LED,  out.light ? HIGH : LOW);
+  digitalWrite(PIN_FAN,  out.fan ? HIGH : LOW);
+}
+
+// ================== СЕТИ WI-FI (хранятся в памяти платы) ==================
+const int MAX_NETS = 6;
+String netSsid[MAX_NETS], netPass[MAX_NETS];
+int netCount = 0;
+
+void loadNetworks() {
+  prefs.begin("wifi", true);
+  netCount = constrain(prefs.getInt("n", 0), 0, MAX_NETS);
+  for (int i = 0; i < netCount; i++) {
+    netSsid[i] = prefs.getString(("s" + String(i)).c_str(), "");
+    netPass[i] = prefs.getString(("p" + String(i)).c_str(), "");
+  }
+  prefs.end();
+  Serial.printf("Сохранённых сетей Wi-Fi: %d (+ встроенная из secrets.h)\n", netCount);
+}
+
+void saveNetworks() {
+  prefs.begin("wifi", false);
+  prefs.clear();
+  prefs.putInt("n", netCount);
+  for (int i = 0; i < netCount; i++) {
+    prefs.putString(("s" + String(i)).c_str(), netSsid[i]);
+    prefs.putString(("p" + String(i)).c_str(), netPass[i]);
+  }
+  prefs.end();
+}
+
+int findNetwork(const String& ssid) {
+  for (int i = 0; i < netCount; i++) if (netSsid[i] == ssid) return i;
+  return -1;
+}
+
+void addNetwork(const String& ssid, const String& pass) {
+  int i = findNetwork(ssid);
+  if (i < 0) {
+    if (netCount == MAX_NETS) {              // места нет: убираем самую старую
+      for (int k = 1; k < MAX_NETS; k++) { netSsid[k - 1] = netSsid[k]; netPass[k - 1] = netPass[k]; }
+      netCount--;
+    }
+    i = netCount++;
+  }
+  netSsid[i] = ssid;
+  netPass[i] = pass;
+  saveNetworks();
+  Serial.printf("Wi-Fi: сеть \"%s\" сохранена\n", ssid.c_str());
+}
+
+void removeNetwork(const String& ssid) {
+  int i = findNetwork(ssid);
+  if (i < 0) return;
+  for (int k = i + 1; k < netCount; k++) { netSsid[k - 1] = netSsid[k]; netPass[k - 1] = netPass[k]; }
+  netCount--;
+  saveNetworks();
+  Serial.printf("Wi-Fi: сеть \"%s\" удалена\n", ssid.c_str());
+}
+
+// Пароль по имени сети: сохранённые + встроенная из secrets.h. nullptr - сеть неизвестна.
+const char* passwordFor(const String& ssid) {
+  int i = findNetwork(ssid);
+  if (i >= 0) return netPass[i].c_str();
+  if (ssid == WIFI_SSID) return WIFI_PASS;
+  return nullptr;
+}
+
+// ================== WI-FI: поиск без блокировки ==================
+enum WifiState { WS_WAIT, WS_SCANNING, WS_CONNECTING, WS_CONNECTED };
+WifiState wifiState = WS_WAIT;
+unsigned long wifiSince = 0;
+String candSsid[MAX_NETS + 1];
+int candCount = 0, candPos = 0;
+String wifiInfo = "";     // что сейчас ищем - для экрана
+
+bool wifiSearching() { return wifiState == WS_SCANNING || wifiState == WS_CONNECTING; }
+
+void wifiStartScan() {
+  WiFi.disconnect();
+  WiFi.scanDelete();
+  WiFi.scanNetworks(true);               // async: loop продолжает работать
+  wifiState = WS_SCANNING;
+  wifiSince = millis();
+  wifiInfo = "scanning networks";
+  Serial.println("Wi-Fi: ищу сети...");
+}
+
+void wifiTryCandidate() {
+  const String& ssid = candSsid[candPos];
+  WiFi.begin(ssid.c_str(), passwordFor(ssid));
+  wifiState = WS_CONNECTING;
+  wifiSince = millis();
+  wifiInfo = ssid;
+  Serial.printf("Wi-Fi: подключаюсь к \"%s\" (%d/%d)\n", ssid.c_str(), candPos + 1, candCount);
+}
+
+void wifiGiveUp(const char* why) {
+  WiFi.disconnect();
+  wifiState = WS_WAIT;
+  wifiSince = millis();
+  Serial.printf("Wi-Fi: %s, следующая попытка через %lu с (работаю автономно)\n", why, WIFI_RETRY_MS / 1000);
+}
+
+void publishWifiList();
+
+void wifiTick() {
+  unsigned long now = millis();
+  bool up = WiFi.status() == WL_CONNECTED;
+
+  switch (wifiState) {
+    case WS_CONNECTED:
+      if (!up) { Serial.println("Wi-Fi: связь потеряна"); wifiStartScan(); }
+      break;
+
+    case WS_WAIT:
+      if (now - wifiSince >= WIFI_RETRY_MS) wifiStartScan();
+      break;
+
+    case WS_SCANNING: {
+      int n = WiFi.scanComplete();
+      if (n == WIFI_SCAN_RUNNING) {
+        if (now - wifiSince > WIFI_SCAN_TIMEOUT_MS) { WiFi.scanDelete(); wifiGiveUp("поиск сетей завис"); }
+        break;
+      }
+      // Известные сети из найденных, по убыванию сигнала (scanNetworks уже сортирует по RSSI).
+      candCount = 0;
+      for (int i = 0; i < n && candCount < MAX_NETS + 1; i++) {
+        String s = WiFi.SSID(i);
+        if (!passwordFor(s)) continue;
+        bool dup = false;
+        for (int k = 0; k < candCount; k++) if (candSsid[k] == s) dup = true;
+        if (!dup) candSsid[candCount++] = s;
+      }
+      WiFi.scanDelete();
+      if (candCount == 0) { wifiGiveUp(n < 0 ? "ошибка поиска" : "знакомых сетей рядом нет"); break; }
+      candPos = 0;
+      wifiTryCandidate();
+      break;
+    }
+
+    case WS_CONNECTING:
+      if (up) {
+        wifiState = WS_CONNECTED;
+        Serial.printf("Wi-Fi: подключено к \"%s\", IP %s\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+        configTzTime("<+05>-5", "pool.ntp.org", "time.google.com");  // время Алматы
+        lastMqttTry = 0;
+      } else if (now - wifiSince > WIFI_CONNECT_TIMEOUT_MS) {
+        WiFi.disconnect();
+        if (++candPos < candCount) wifiTryCandidate();
+        else wifiGiveUp("не удалось подключиться");
+      }
+      break;
+  }
 }
 
 // ================== MQTT ==================
-void onMqttMessage(char* topic, byte* payload, unsigned int length) {
-  StaticJsonDocument<1024> doc;
-  if (deserializeJson(doc, payload, length)) return;
-
+void handleControl(JsonDocument& doc) {
   const char* mode = doc["mode"] | "auto";
   bool newAuto = strcmp(mode, "auto") == 0;
   if (newAuto != autoMode) {
     autoMode = newAuto;
-    stopPump();
     wateringCycle = false;
     Serial.println(autoMode ? "Режим: АВТО" : "Режим: РУЧНОЙ");
   }
 
   JsonObject a = doc["actuators"];
   if (!a.isNull()) {
-    manualCmd.pump       = a["pump"] | false;
+    // насос с сайта не переключается, а подаётся порциями (топик cmd)
     manualCmd.humidifier = a["humidifier"] | false;
     manualCmd.light      = a["light"] | false;
     manualCmd.fan        = a["fan"] | false;
@@ -300,9 +476,71 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   }
 }
 
+void publishCmdAck(const char* cmd, bool ok, const char* reason) {
+  StaticJsonDocument<192> ack;
+  ack["cmd"] = cmd;
+  ack["ok"] = ok;
+  if (reason) ack["reason"] = reason;
+  char buf[192];
+  size_t n = serializeJson(ack, buf);
+  mqtt.publish(topicCmdAck.c_str(), (const uint8_t*)buf, n, false);
+}
+
+void handleCmd(JsonDocument& doc) {
+  const char* cmd = doc["cmd"] | "";
+  if (strcmp(cmd, "dose") == 0) {
+    if (lowWater())                  publishCmdAck(cmd, false, "low_water");
+    else if (pumpState != PUMP_IDLE) publishCmdAck(cmd, false, "busy");
+    else { requestPump(PUMP_PULSE_MS); publishCmdAck(cmd, true, nullptr); }
+  }
+}
+
+void handleWifiSet(JsonDocument& doc) {
+  const char* action = doc["action"] | "";
+  String ssid = doc["ssid"] | "";
+  ssid.trim();
+  if (ssid.length() == 0 || ssid.length() > 32) return;
+  if (strcmp(action, "add") == 0) {
+    String pass = doc["pass"] | "";
+    if (pass.length() > 63) return;
+    addNetwork(ssid, pass);
+  } else if (strcmp(action, "remove") == 0) {
+    removeNetwork(ssid);
+  }
+  publishWifiList();
+}
+
+void onMqttMessage(char* topic, byte* payload, unsigned int length) {
+  StaticJsonDocument<1024> doc;
+  if (deserializeJson(doc, payload, length)) return;
+  if      (topicControl == topic) handleControl(doc);
+  else if (topicCmd == topic)     handleCmd(doc);
+  else if (topicWifiSet == topic) handleWifiSet(doc);
+}
+
+// Список сетей (только имена, без паролей) - сайт показывает его в настройках.
+void publishWifiList() {
+  if (!mqtt.connected()) return;
+  StaticJsonDocument<768> doc;
+  JsonArray arr = doc.createNestedArray("networks");
+  JsonObject b = arr.createNestedObject();
+  b["ssid"] = WIFI_SSID;
+  b["builtin"] = true;
+  for (int i = 0; i < netCount; i++) {
+    if (netSsid[i] == WIFI_SSID) continue;
+    JsonObject o = arr.createNestedObject();
+    o["ssid"] = netSsid[i];
+  }
+  doc["current"] = WiFi.SSID();
+  doc["rssi"] = WiFi.RSSI();
+  char buf[768];
+  size_t n = serializeJson(doc, buf);
+  mqtt.publish(topicWifiList.c_str(), (const uint8_t*)buf, n, true);
+}
+
 void mqttReconnect() {
-  if (WiFi.status() != WL_CONNECTED || mqtt.connected() || pumpOn) return;
-  if (millis() - lastMqttTry < 5000) return;
+  if (wifiState != WS_CONNECTED || mqtt.connected() || pumpState != PUMP_IDLE) return;
+  if (lastMqttTry && millis() - lastMqttTry < 10000) return;
   lastMqttTry = millis();
 
   String clientId = "esp32-gh-" + String((uint32_t)ESP.getEfuseMac(), HEX);
@@ -311,6 +549,9 @@ void mqttReconnect() {
     Serial.println("OK");
     mqtt.publish(topicStatus.c_str(), "online", true);
     mqtt.subscribe(topicControl.c_str());
+    mqtt.subscribe(topicCmd.c_str());
+    mqtt.subscribe(topicWifiSet.c_str());
+    publishWifiList();
   } else {
     Serial.printf("ошибка %d\n", mqtt.state());
   }
@@ -339,11 +580,24 @@ void publishTelemetry() {
 }
 
 // ================== ДИСПЛЕЙ ==================
-void updateDisplay() {
-  if (!oledOk) return;
-  display.clearDisplay();
-  display.setTextSize(1);
-  display.setTextColor(SSD1306_WHITE);
+// Экран каждый раз очищается и рисуется целиком: либо поиск Wi-Fi, либо показатели.
+void drawSearchScreen() {
+  display.setCursor(0, 0);
+  display.println("Searching Wi-Fi...");
+  display.println();
+  if (wifiState == WS_SCANNING) {
+    display.println("Scanning networks");
+  } else {
+    display.println("Connecting to:");
+    display.println(wifiInfo.substring(0, 21));
+    display.printf("Network %d of %d\n", candPos + 1, candCount);
+  }
+  int dots = (millis() / 500) % 4;
+  display.setCursor(0, 56);
+  for (int i = 0; i < dots; i++) display.print('.');
+}
+
+void drawMainScreen() {
   display.setCursor(0, 0);
   if (dhtOk) display.printf("T:%.1fC  H:%.0f%%\n", airTemp, airHum);
   else       display.println("T: --   H: --");
@@ -352,9 +606,21 @@ void updateDisplay() {
   display.printf("Light: %d%%\n", lightPct);
   display.printf("Mode: %s\n", autoMode ? "AUTO" : "MANUAL");
   display.printf("P%d M%d L%d F%d\n", out.pump, out.humidifier, out.light, out.fan);
-  display.printf("WiFi:%s MQTT:%s",
-                 WiFi.status() == WL_CONNECTED ? "OK" : "--",
-                 mqtt.connected() ? "OK" : "--");
+  if (wifiState == WS_CONNECTED) {
+    display.printf("WiFi:OK MQTT:%s", mqtt.connected() ? "OK" : "--");
+  } else {
+    unsigned long left = (WIFI_RETRY_MS - min(WIFI_RETRY_MS, millis() - wifiSince)) / 1000;
+    display.printf("Offline, retry %lus", left);
+  }
+}
+
+void updateDisplay() {
+  if (!oledOk) return;
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  if (wifiSearching()) drawSearchScreen();
+  else                 drawMainScreen();
   display.display();
 }
 
@@ -370,20 +636,7 @@ void checkDht() {
     Serial.println("  -> Модуль не запитан или DATA не на том пине. Проверьте подписи на модуле:");
     Serial.printf("     S/OUT/DATA -> GPIO %d, + / VCC -> 3V3 (или 5V), - / GND -> GND\n", PIN_DHT);
   }
-
   dht.begin();
-  for (int i = 1; i <= 3; i++) {
-    delay(2000);                                    // DHT11 нужно ~1-2 с после включения
-    float t = dht.readTemperature(false, true);     // true = принудительное чтение
-    float h = dht.readHumidity();
-    if (!isnan(t) && !isnan(h)) {
-      Serial.printf("DHT11 OK: T=%.1f C, H=%.0f %%\n", t, h);
-      return;
-    }
-    Serial.printf("DHT11: попытка %d - нет ответа\n", i);
-  }
-  Serial.println("DHT11 не отвечает. Если линия HIGH, но ответа нет: попробуйте питание 5V вместо 3V3,");
-  Serial.println("  проверьте, что это DHT11 (синий), а не DHT22 (белый), и что провод DATA не длиннее ~1 м.");
 }
 
 // ================== OLED: поиск дисплея на шине I2C ==================
@@ -424,7 +677,7 @@ bool setupOled() {
   display.setTextColor(SSD1306_WHITE);
   display.setCursor(0, 0);
   display.println("Greenhouse");
-  display.println("OLED OK");
+  display.println("Starting...");
   display.display();
   Serial.printf("OLED найден, адрес 0x%02X\n", addr);
   return true;
@@ -435,9 +688,9 @@ void setup() {
   // всё выключено с первой секунды
   pinMode(PIN_PUMP, OUTPUT);      digitalWrite(PIN_PUMP, LOW);
   pinMode(PIN_MIST, OUTPUT);      digitalWrite(PIN_MIST, LOW);
+  pinMode(PIN_LED, OUTPUT);       digitalWrite(PIN_LED, LOW);
+  pinMode(PIN_FAN, OUTPUT);       digitalWrite(PIN_FAN, LOW);
   pinMode(PIN_WATER_PWR, OUTPUT); digitalWrite(PIN_WATER_PWR, LOW);
-  ledcAttach(PIN_LED, 5000, 8);   ledcWrite(PIN_LED, 0);
-  ledcAttach(PIN_FAN, 10000, 8);  ledcWrite(PIN_FAN, 0);
 
   Serial.begin(115200);
   delay(500);
@@ -445,26 +698,29 @@ void setup() {
 
   checkDht();
   oledOk = setupOled();
+  loadNetworks();
 
-  topicTelemetry = String(TOPIC_PREFIX) + "/telemetry";
-  topicControl   = String(TOPIC_PREFIX) + "/control";
-  topicStatus    = String(TOPIC_PREFIX) + "/status";
+  String p = TOPIC_PREFIX;
+  topicTelemetry = p + "/telemetry";
+  topicControl   = p + "/control";
+  topicStatus    = p + "/status";
+  topicCmd       = p + "/cmd";
+  topicCmdAck    = p + "/cmd/ack";
+  topicWifiSet   = p + "/wifi/set";
+  topicWifiList  = p + "/wifi/list";
 
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(false);   // переподключением управляет wifiTick()
   // Пониженная мощность передатчика: меньше всплески тока при отправке данных,
   // меньше просадка 3.3V -> LED-лента не мигает. Если Wi-Fi стал рваться,
   // поднимите до WIFI_POWER_15dBm (по умолчанию было 19.5 dBm).
   WiFi.setTxPower(WIFI_POWER_11dBm);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  Serial.print("WiFi");
-  unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) { delay(500); Serial.print("."); }
-  Serial.println(WiFi.status() == WL_CONNECTED ? " OK" : " нет (работаю автономно)");
+  wifiStartScan();                // поиск идёт в фоне, setup не ждёт
 
-  configTzTime("<+05>-5", "pool.ntp.org", "time.google.com");  // время Алматы
-
+  wifiClient.setConnectionTimeout(2000);  // нет интернета - не висим на подключении к брокеру
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
-  mqtt.setBufferSize(1024);           // команды сайта длиннее стандартных 256 байт
+  mqtt.setBufferSize(1024);               // команды сайта длиннее стандартных 256 байт
+  mqtt.setSocketTimeout(3);
   mqtt.setCallback(onMqttMessage);
 
   readSensors();
@@ -482,6 +738,14 @@ void loop() {
     lastSensors = now;
     readSensors();
     if (autoMode) autoClimate(); else manualClimate();
+  }
+
+  updatePump();
+  if (autoMode) autoPump();
+  applyOutputs();
+
+  if (now - lastDisplay >= DISPLAY_PERIOD_MS) {
+    lastDisplay = now;
     updateDisplay();
   }
 
@@ -492,19 +756,12 @@ void loop() {
     oledOk = setupOled();
   }
 
-  updatePump();
-  if (autoMode) autoPump(); else manualPump();
-  applyOutputs();
+  wifiTick();
+  mqttReconnect();
+  mqtt.loop();
 
   if (now - lastTelemetry >= TELEMETRY_PERIOD_MS) {
     lastTelemetry = now;
     publishTelemetry();
   }
-
-  if (WiFi.status() != WL_CONNECTED && now - lastWifiTry > 30000) {
-    lastWifiTry = now;
-    WiFi.reconnect();
-  }
-  mqttReconnect();
-  mqtt.loop();
 }

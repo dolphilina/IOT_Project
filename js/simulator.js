@@ -7,6 +7,9 @@
   var simTimer = null;
   var lowWaterAlertActive = false;
   var simPhase = 0;
+  var dosing = false;
+  var lastAutoDoseAt = 0;
+  var AUTO_DOSE_PAUSE_MS = 20000; // simulator time is compressed (ESP32 waits 30 min)
 
   function clamp(val, min, max) {
     return Math.max(min, Math.min(max, val));
@@ -35,14 +38,8 @@
       GH.State.addLog('ok', 'Уровень воды в баке восстановлен (' + telemetry.waterLevel + '%). Блокировка снята.');
     }
 
-    // 1. Pump (GPIO 18)
-    if (lowWater) {
-      next.pump = false;
-    } else if (telemetry.soilMoisture < thresholds.soilMin) {
-      next.pump = true;
-    } else if (telemetry.soilMoisture >= thresholds.soilMax) {
-      next.pump = false;
-    }
+    // 1. Pump (GPIO 18): not switched here, water is given in portions (see dose())
+    next.pump = currentActuators.pump;
 
     // 2. Fan (GPIO 26)
     if (telemetry.airTemp > thresholds.tempMax || telemetry.airHumidity > thresholds.humMax) {
@@ -69,35 +66,65 @@
   }
 
   function applyAutoIfEnabled() {
-    if (GH.State.mode !== 'auto') {
-      // Even in manual mode, enforce hard water safety interlock on pump
-      var t = GH.State.telemetry;
-      var th = GH.State.thresholds;
-      if (t.waterLevel <= th.waterMinSafe && GH.State.actuators.pump) {
-        GH.State.setAllActuators(
-          {
-            pump: false
-          },
-          true
-        );
-        GH.State.addLog('alert', 'Аварийная защита: насос остановлен из-за низкого уровня воды.');
-        if (GH.State.settings.source === 'mqtt' && GH.Mqtt) {
-          GH.Mqtt.publishControl();
-        }
-      }
-      return false;
-    }
+    // With a real ESP32 the board runs the automation itself; the site only shows its state.
+    if (GH.State.settings.source === 'mqtt') return false;
+    if (GH.State.mode !== 'auto') return false;
 
-    var next = evaluateAutoControl(
-      GH.State.telemetry,
-      GH.State.actuators,
-      GH.State.thresholds
-    );
+    var t = GH.State.telemetry;
+    var th = GH.State.thresholds;
+    var next = evaluateAutoControl(t, GH.State.actuators, th);
+    if (dosing) next.light = false; // lamp gives way to the pump
     var changed = GH.State.setAllActuators(next, false);
-    if (changed && GH.State.settings.source === 'mqtt' && GH.Mqtt) {
-      GH.Mqtt.publishControl();
+
+    // Dry soil: one portion of water, then a pause
+    if (
+      !dosing &&
+      t.soilMoisture < th.soilMin &&
+      t.waterLevel > th.waterMinSafe &&
+      Date.now() - lastAutoDoseAt > AUTO_DOSE_PAUSE_MS
+    ) {
+      lastAutoDoseAt = Date.now();
+      dose('auto');
     }
     return changed;
+  }
+
+  /**
+   * One portion of water, like on ESP32: lamp off, 0.4 s later pump for 1 s, then lamp back.
+   * Returns { ok, reason }.
+   */
+  function dose(origin) {
+    var t = GH.State.telemetry;
+    if (t.waterLevel <= GH.State.thresholds.waterMinSafe) return { ok: false, reason: 'low_water' };
+    if (dosing) return { ok: false, reason: 'busy' };
+
+    dosing = true;
+    var lampWasOn = GH.State.actuators.light;
+    GH.State.setAllActuators({ light: false }, true);
+
+    setTimeout(function () {
+      GH.State.setAllActuators({ pump: true }, true);
+      var cur = GH.State.telemetry;
+      GH.State.updateTelemetry(
+        {
+          airTemp: cur.airTemp,
+          airHumidity: cur.airHumidity,
+          soilMoisture: clamp(cur.soilMoisture + 7, 5, 95),
+          waterLevel: clamp(cur.waterLevel - 2, 0, 100),
+          lightLevel: cur.lightLevel
+        },
+        true
+      );
+      GH.State.addLog('ok', (origin === 'auto' ? '[Авто] ' : '') + 'Насос: подана порция воды (1 с)');
+
+      setTimeout(function () {
+        dosing = false;
+        GH.State.setAllActuators({ pump: false, light: lampWasOn }, true);
+        applyAutoIfEnabled();
+      }, 1000);
+    }, 400);
+
+    return { ok: true };
   }
 
   function simTick() {
@@ -120,10 +147,6 @@
     if (act.fan) {
       nextTemp -= 0.4;
       nextHum -= 1.4;
-    }
-    if (act.pump && cur.waterLevel > 0) {
-      nextSoil += 3.5;
-      nextWater -= 0.6;
     }
     if (act.humidifier) {
       nextHum += 2.8; // humidifier has its own reservoir, tank level is not used
@@ -181,6 +204,7 @@
     start: startSimulator,
     stop: stopSimulator,
     tick: simTick,
-    refillWaterTank: refillWaterTank
+    refillWaterTank: refillWaterTank,
+    dose: dose
   };
 })();

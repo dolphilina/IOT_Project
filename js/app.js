@@ -185,6 +185,8 @@
           '  <div class="health-bar-track">' +
           '    <div class="health-bar-fill" style="width:' + fillWidth + '%;background:' + fillColor + '"></div>' +
           '  </div>' +
+          renderCareNorms(plant) +
+          '  <div class="plant-care-now" data-care-now="' + escapeHtml(plant.id) + '"></div>' +
           '  <p class="plant-diag-snippet">' + escapeHtml(plant.lastDiagnosis || 'Ожидает проверки по фото') + '</p>' +
           '  <div class="plant-scan-time">Проверка: ' + escapeHtml(formatDateTime(plant.lastScanAt)) + '</div>' +
           '  <div class="plant-card-actions">' +
@@ -205,6 +207,82 @@
     }
 
     grid.innerHTML = html;
+    updatePlantCareNow();
+  }
+
+  /* ================= PLANT CARE (norms without AI) ================= */
+  function renderCareNorms(plant) {
+    var p = GH.PlantCare.profileFor(plant);
+    return (
+      '  <div class="plant-care-norms" title="Желательные условия: ' + escapeHtml(p.title) + '">' +
+      '    <span>' + p.temp[0] + '–' + p.temp[1] + ' °C</span>' +
+      '    <span>Воздух ' + p.hum[0] + '–' + p.hum[1] + '%</span>' +
+      '    <span>Почва ' + p.soil[0] + '–' + p.soil[1] + '%</span>' +
+      '    <span>Свет ' + GH.PlantCare.lightWindow(p) + '</span>' +
+      '    <span>Полив ' + escapeHtml(p.watering) + '</span>' +
+      '  </div>'
+    );
+  }
+
+  // Top recommendation for each card; refreshed on every telemetry update.
+  function updatePlantCareNow() {
+    var t = GH.State.telemetry;
+    document.querySelectorAll('[data-care-now]').forEach(function (el) {
+      var id = el.getAttribute('data-care-now');
+      var plant = GH.State.plants.find(function (p) {
+        return p.id === id;
+      });
+      if (!plant) return;
+      var recs = GH.PlantCare.evaluate(plant, t);
+      var problems = recs.filter(function (r) {
+        return r.level === 'warn';
+      });
+      var top = recs[0];
+      var html =
+        top && top.level !== 'ok'
+          ? '<span class="care-' + top.level + '">' + escapeHtml(top.text) + '</span>'
+          : '<span class="care-ok">Условия в норме для этого растения</span>';
+      if (problems.length > 1) html += ' <span class="care-more">+' + (problems.length - 1) + '</span>';
+      if (el.innerHTML !== html) el.innerHTML = html;
+    });
+  }
+
+  function renderCareDetails(plant) {
+    var p = GH.PlantCare.profileFor(plant);
+    var recs = GH.PlantCare.evaluate(plant, GH.State.telemetry);
+    var rows = [
+      ['Температура воздуха', p.temp[0] + '–' + p.temp[1] + ' °C'],
+      ['Влажность воздуха', p.hum[0] + '–' + p.hum[1] + '%'],
+      ['Влажность почвы', p.soil[0] + '–' + p.soil[1] + '%'],
+      ['Свет', p.light.hours + ' ч в день (' + GH.PlantCare.lightWindow(p) + ')'],
+      ['Полив', p.watering]
+    ];
+    return (
+      '<h4>Желательные условия · ' + escapeHtml(p.title) + '</h4>' +
+      '<table class="care-table">' +
+      rows
+        .map(function (r) {
+          return '<tr><td>' + escapeHtml(r[0]) + '</td><td>' + escapeHtml(r[1]) + '</td></tr>';
+        })
+        .join('') +
+      '</table>' +
+      '<h4>Рекомендации сейчас</h4>' +
+      '<ul class="care-list">' +
+      recs
+        .map(function (r) {
+          return '<li class="care-' + r.level + '">' + escapeHtml(r.text) + '</li>';
+        })
+        .join('') +
+      '</ul>' +
+      '<h4>Советы по уходу</h4>' +
+      '<ul class="care-list">' +
+      p.tips
+        .map(function (tip) {
+          return '<li>' + escapeHtml(tip) + '</li>';
+        })
+        .join('') +
+      '</ul>'
+    );
   }
 
   /* ================= SENSORS & OLED ================= */
@@ -387,7 +465,9 @@
         '  </div>' +
         '  <div class="act-foot">' +
         '    <span class="act-gpio">' + escapeHtml(a.hardware + ' · ' + a.gpio) + '</span>' +
-        '    <button type="button" class="toggle-switch" id="act-toggle-' + a.key + '" data-actuator="' + a.key + '" role="switch" aria-checked="false" aria-label="' + escapeHtml(a.label) + '"></button>' +
+        (a.key === 'pump'
+          ? '    <button type="button" class="btn btn-primary btn-xs act-dose-btn" id="btn-dose-water" data-action-dose="1">Подать порцию воды</button>'
+          : '    <button type="button" class="toggle-switch" id="act-toggle-' + a.key + '" data-actuator="' + a.key + '" role="switch" aria-checked="false" aria-label="' + escapeHtml(a.label) + '"></button>') +
         '  </div>' +
         '</div>'
       );
@@ -422,9 +502,14 @@
       if (pill) {
         if (locked) {
           pill.textContent = 'БЛОК';
+        } else if (a.key === 'pump') {
+          pill.textContent = isOn ? 'ПОДАЧА' : 'ГОТОВ';
         } else {
           pill.textContent = (isAuto ? 'АВТО · ' : '') + (isOn ? 'ВКЛ' : 'ВЫКЛ');
         }
+      }
+      if (a.key === 'pump' && $('btn-dose-water')) {
+        $('btn-dose-water').disabled = locked || isOn;
       }
       if (sw) {
         sw.classList.toggle('is-on', isOn);
@@ -774,8 +859,106 @@
       });
   }
 
+  /* ================= WATER PORTION ================= */
+  var DOSE_REASONS = {
+    low_water: 'Защита от сухого хода: в баке недостаточно воды!',
+    busy: 'Насос уже подаёт воду, подождите пару секунд.'
+  };
+
+  function giveWaterPortion() {
+    if (GH.State.telemetry.waterLevel <= GH.State.thresholds.waterMinSafe) {
+      showToast(DOSE_REASONS.low_water, 'alert');
+      return;
+    }
+    if (GH.State.settings.source === 'mqtt') {
+      if (!GH.Mqtt.isConnected()) {
+        showToast('Нет связи с MQTT-брокером: команду не отправить.', 'warn');
+        return;
+      }
+      GH.Mqtt.sendDose();
+      GH.State.addLog('info', 'Команда ESP32: подать порцию воды');
+      showToast('Команда отправлена на ESP32...');
+      return;
+    }
+    var res = GH.Simulator.dose('manual');
+    if (res.ok) showToast('Порция воды подана');
+    else showToast(DOSE_REASONS[res.reason] || 'Не удалось подать воду', 'warn');
+  }
+
+  function onDoseResult(ack) {
+    if (ack.ok) {
+      GH.State.addLog('ok', 'ESP32: порция воды подана');
+      showToast('ESP32: порция воды подана');
+    } else {
+      showToast('ESP32: ' + (DOSE_REASONS[ack.reason] || 'не удалось подать воду'), 'warn');
+    }
+  }
+
+  /* ================= ESP32 WI-FI NETWORKS ================= */
+  function renderWifiNetworks() {
+    var list = $('wifi-list');
+    var status = $('wifi-status');
+    var addBtn = $('btn-wifi-add');
+    if (!list) return;
+
+    var online = GH.Mqtt && GH.Mqtt.isConnected();
+    var info = GH.State.espWifi;
+    if (addBtn) addBtn.disabled = !online;
+
+    if (!online) {
+      status.textContent = 'Нет связи: выберите «Реальный ESP32» и подключитесь к MQTT';
+    } else if (!info) {
+      status.textContent = 'Жду список сетей от ESP32...';
+    } else {
+      status.textContent = info.current
+        ? 'ESP32 подключена к «' + info.current + '» (' + info.rssi + ' dBm)'
+        : 'ESP32 на связи';
+    }
+
+    if (!info || !info.networks.length) {
+      list.innerHTML = '<li class="wifi-empty">Список появится, когда ESP32 выйдет на связь</li>';
+      return;
+    }
+    list.innerHTML = info.networks
+      .map(function (n) {
+        var isCurrent = info.current && n.ssid === info.current;
+        return (
+          '<li class="wifi-item">' +
+          '<span class="wifi-name">' + escapeHtml(n.ssid) + '</span>' +
+          (isCurrent ? '<span class="status-pill status-healthy">подключена</span>' : '') +
+          (n.builtin
+            ? '<span class="wifi-tag">встроенная (secrets.h)</span>'
+            : '<button type="button" class="btn btn-outline btn-xs" data-wifi-remove="' + escapeHtml(n.ssid) + '">Удалить</button>') +
+          '</li>'
+        );
+      })
+      .join('');
+  }
+
+  function addWifiFromForm() {
+    var ssid = $('wifi-ssid').value.trim();
+    var pass = $('wifi-pass').value;
+    if (!ssid) {
+      showToast('Введите имя сети (SSID).', 'warn');
+      return;
+    }
+    if (pass && (pass.length < 8 || pass.length > 63)) {
+      showToast('Пароль Wi-Fi должен быть от 8 до 63 символов (или пустой для открытой сети).', 'warn');
+      return;
+    }
+    if (!GH.Mqtt.addWifiNetwork(ssid, pass)) {
+      showToast('Нет связи с MQTT-брокером.', 'warn');
+      return;
+    }
+    $('wifi-ssid').value = '';
+    $('wifi-pass').value = '';
+    GH.State.addLog('info', 'Сеть Wi-Fi «' + ssid + '» отправлена на ESP32');
+    showToast('Сеть «' + ssid + '» отправлена на ESP32');
+  }
+
   /* ================= MODALS ================= */
   function openSettingsModal() {
+    renderWifiNetworks();
     var s = GH.State.settings;
     var radios = document.querySelectorAll('input[name="data-source"]');
     radios.forEach(function (r) {
@@ -868,7 +1051,9 @@
       $('pm-score-line').textContent =
         (plant.healthScore !== null ? plant.healthScore + '% · ' : '') + meta.label;
       $('pm-last-diagnosis').textContent = plant.lastDiagnosis || 'Фотографии ещё не загружались.';
+      $('pm-care').innerHTML = renderCareDetails(plant);
     }
+    $('pm-care').hidden = isNew;
 
     $('modal-plant').hidden = false;
   }
@@ -1103,21 +1288,16 @@
 
     // Actuator toggles
     $('actuators-grid').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-action-dose]')) {
+        giveWaterPortion();
+        return;
+      }
       var sw = ev.target.closest('[data-actuator]');
       if (!sw) return;
       var key = sw.getAttribute('data-actuator');
 
       if (GH.State.mode === 'auto') {
         showToast('Сейчас включён АВТОМАТИЧЕСКИЙ режим. Переключите на РУЧНОЙ для ручного управления.', 'warn');
-        return;
-      }
-
-      if (
-        key === 'pump' &&
-        !GH.State.actuators[key] &&
-        GH.State.telemetry.waterLevel <= GH.State.thresholds.waterMinSafe
-      ) {
-        showToast('Защита от сухого хода: в баке недостаточно воды!', 'alert');
         return;
       }
 
@@ -1248,6 +1428,7 @@
 
     GH.State.subscribe('telemetry', function () {
       renderTelemetry();
+      updatePlantCareNow();
       if (activeTab === 'charts' && GH.Charts) {
         GH.Charts.update();
       }
@@ -1267,6 +1448,18 @@
     });
     GH.State.subscribe('logs', renderLogs);
     GH.State.subscribe('connection', renderConnection);
+    GH.State.subscribe('connection', renderWifiNetworks);
+    GH.State.subscribe('espWifi', renderWifiNetworks);
+    GH.State.subscribe('doseResult', onDoseResult);
+
+    $('btn-wifi-add').addEventListener('click', addWifiFromForm);
+    $('wifi-list').addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-wifi-remove]');
+      if (!btn) return;
+      var ssid = btn.getAttribute('data-wifi-remove');
+      if (!window.confirm('Удалить сеть «' + ssid + '» из памяти ESP32?')) return;
+      if (GH.Mqtt.removeWifiNetwork(ssid)) showToast('Запрос на удаление «' + ssid + '» отправлен');
+    });
 
     bindEvents();
 

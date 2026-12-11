@@ -109,7 +109,7 @@
         shortLabel: 'Насос',
         hardware: 'MOSFET #1 · Mini Pump',
         gpio: 'GPIO 18',
-        description: 'Подача воды в капельный контур'
+        description: 'Порция воды ~1 с, лампа на это время гаснет'
       },
       {
         key: 'humidifier',
