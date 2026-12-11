@@ -8,6 +8,8 @@
   var lowWaterAlertActive = false;
   var simPhase = 0;
   var dosing = false;
+  var fanForHeat = false;
+  var fanForHumidity = false;
   var lastAutoDoseAt = 0;
   var AUTO_DOSE_PAUSE_MS = 20000; // simulator time is compressed (ESP32 waits 30 min)
 
@@ -41,26 +43,23 @@
     // 1. Pump (GPIO 18): not switched here, water is given in portions (see dose())
     next.pump = currentActuators.pump;
 
-    // 2. Fan (GPIO 26)
-    if (telemetry.airTemp > thresholds.tempMax || telemetry.airHumidity > thresholds.humMax) {
-      next.fan = true;
-    } else if (
-      telemetry.airTemp <= thresholds.tempMax - 2 &&
-      telemetry.airHumidity <= thresholds.humMax - 5
-    ) {
-      next.fan = false;
-    }
+    // 2. Grow LED (GPIO 25): lamp follows the schedule from thresholds (lampFrom..lampTo)
+    next.light = GH.PlantCare ? GH.PlantCare.lampOnAt(new Date().getHours(), thresholds) : true;
 
-    // 3. Humidifier (GPIO 23)
+    // 3. Fan (GPIO 26), same as ESP32: overheating always, high humidity only while the lamp is off
+    if (telemetry.airTemp > thresholds.tempMax) fanForHeat = true;
+    else if (telemetry.airTemp <= thresholds.tempMax - 2) fanForHeat = false;
+    if (telemetry.airHumidity > thresholds.humMax) fanForHumidity = true;
+    else if (telemetry.airHumidity <= thresholds.humMax - 5) fanForHumidity = false;
+    next.fan = fanForHeat || (fanForHumidity && !next.light);
+
+    // 4. Humidifier (GPIO 23)
     if (telemetry.airHumidity < thresholds.humMin) {
       next.humidifier = true;
     } else if (telemetry.airHumidity >= thresholds.humMin + 10) {
       next.humidifier = false;
     }
-
-    // 4. Grow LED (GPIO 25): no light sensor, lamp follows schedule 8:00-22:00
-    var hour = new Date().getHours();
-    next.light = hour >= 8 && hour < 22;
+    if (next.humidifier) next.fan = false;
 
     return next;
   }

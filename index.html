@@ -8,20 +8,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=11" />
+  <link rel="stylesheet" href="css/style.css?v=12" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
-  <script src="js/config.js?v=11" defer></script>
-  <script src="js/state.js?v=11" defer></script>
-  <script src="js/svg-plants.js?v=11" defer></script>
-  <script src="js/simulator.js?v=11" defer></script>
-  <script src="js/mqtt-client.js?v=11" defer></script>
-  <script src="js/charts.js?v=11" defer></script>
-  <script src="js/ai-vision.js?v=11" defer></script>
-  <script src="js/plant-care.js?v=11" defer></script>
-  <script src="js/supabase-client.js?v=11" defer></script>
-  <script src="js/app.js?v=11" defer></script>
+  <script src="js/config.js?v=12" defer></script>
+  <script src="js/state.js?v=12" defer></script>
+  <script src="js/svg-plants.js?v=12" defer></script>
+  <script src="js/simulator.js?v=12" defer></script>
+  <script src="js/mqtt-client.js?v=12" defer></script>
+  <script src="js/charts.js?v=12" defer></script>
+  <script src="js/ai-vision.js?v=12" defer></script>
+  <script src="js/plant-care.js?v=12" defer></script>
+  <script src="js/supabase-client.js?v=12" defer></script>
+  <script src="js/app.js?v=12" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -189,6 +189,18 @@
               <label class="field">
                 <span>Авар. порог воды (%)</span>
                 <input type="number" step="1" min="5" max="50" id="th-waterMinSafe" />
+              </label>
+              <label class="field">
+                <span>Лампа с (час)</span>
+                <input type="number" step="1" min="0" max="23" id="th-lampFrom" />
+              </label>
+              <label class="field">
+                <span>Лампа до (час)</span>
+                <input type="number" step="1" min="0" max="23" id="th-lampTo" />
+              </label>
+              <label class="field">
+                <span>Порция воды не чаще (ч)</span>
+                <input type="number" step="0.5" min="0.5" max="168" id="th-waterPauseH" />
               </label>
             </div>
             <div class="thresholds-actions">
@@ -444,6 +456,7 @@
           <p class="section-hint wifi-warning">
             Пароль уходит на плату через тот же публичный MQTT-брокер, что и команды, без шифрования. Не добавляйте сюда сети, пароль от которых нельзя показывать посторонним.
           </p>
+          <div class="wifi-list-title">Сохранённые сети на ESP32</div>
           <ul class="wifi-list" id="wifi-list"></ul>
           <div class="form-grid-2">
             <label class="field">

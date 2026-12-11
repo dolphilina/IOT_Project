@@ -563,6 +563,43 @@ textarea {
   margin: 8px 0 4px;
 }
 
+.plant-care-norms {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px dashed transparent;
+  border-radius: 8px;
+  padding: 4px;
+  margin-left: -4px;
+  cursor: pointer;
+}
+
+.plant-care-norms:hover {
+  border-color: var(--accent);
+}
+
+.plant-care-norms.is-applied {
+  border-color: var(--accent-soft);
+}
+
+.plant-care-norms .care-apply {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: transparent;
+}
+
+.plant-care-norms .care-applied {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.care-apply-btn {
+  margin-top: 8px;
+}
+
 .plant-care-norms span {
   font-size: 0.72rem;
   padding: 2px 7px;
@@ -1713,6 +1750,12 @@ textarea {
 
 .wifi-warning {
   color: var(--amber, #d97706);
+}
+
+.wifi-list-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin-bottom: 6px;
 }
 
 .wifi-list {

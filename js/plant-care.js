@@ -3,17 +3,16 @@
 
   var GH = (window.GH = window.GH || {});
 
-  // Grow lamp schedule in auto mode (keep in sync with LAMP_START_HOUR / LAMP_END_HOUR in src/main.cpp)
-  var LAMP_FROM = 8;
-  var LAMP_TO = 22;
 
   /**
    * Care profiles: desired conditions for common greenhouse crops.
-   * temp: air °C, hum: air humidity %, soil: soil moisture %, light: hours of light per day.
+   * temp: air °C, hum: air humidity %, soil: soil moisture %, light: hours of light per day,
+   * pauseH: auto mode gives a portion of water not more often than once per pauseH hours.
    */
   var PROFILES = [
     {
       id: 'basil',
+      pauseH: 24,
       title: 'Базилик',
       match: ['базилик', 'basil', 'ocimum'],
       temp: [20, 26],
@@ -29,6 +28,7 @@
     },
     {
       id: 'tomato',
+      pauseH: 48,
       title: 'Томат',
       match: ['томат', 'помидор', 'tomato', 'lycopersicum'],
       temp: [20, 27],
@@ -44,6 +44,7 @@
     },
     {
       id: 'strawberry',
+      pauseH: 48,
       title: 'Клубника',
       match: ['клубник', 'земляник', 'strawberr', 'fragaria'],
       temp: [18, 25],
@@ -59,6 +60,7 @@
     },
     {
       id: 'cucumber',
+      pauseH: 12,
       title: 'Огурец',
       match: ['огур', 'cucumber', 'cucumis'],
       temp: [22, 30],
@@ -74,6 +76,7 @@
     },
     {
       id: 'pepper',
+      pauseH: 48,
       title: 'Перец',
       match: ['перец', 'pepper', 'capsicum'],
       temp: [21, 28],
@@ -89,6 +92,7 @@
     },
     {
       id: 'lettuce',
+      pauseH: 24,
       title: 'Салат',
       match: ['салат', 'lettuce', 'lactuca', 'руккол', 'arugula'],
       temp: [15, 22],
@@ -104,6 +108,7 @@
     },
     {
       id: 'mint',
+      pauseH: 24,
       title: 'Мята',
       match: ['мят', 'mint', 'mentha', 'мелисс'],
       temp: [18, 25],
@@ -118,6 +123,7 @@
     },
     {
       id: 'greens',
+      pauseH: 48,
       title: 'Зелень (петрушка, укроп)',
       match: ['петруш', 'укроп', 'кинз', 'parsley', 'dill', 'зелень'],
       temp: [16, 24],
@@ -132,6 +138,7 @@
     },
     {
       id: 'microgreens',
+      pauseH: 12,
       title: 'Микрозелень',
       match: ['микрозелен', 'microgreen', 'ростк'],
       temp: [18, 24],
@@ -145,6 +152,7 @@
 
   var GENERIC = {
     id: 'generic',
+    pauseH: 24,
     title: 'Общие нормы',
     match: [],
     temp: [18, 26],
@@ -178,6 +186,39 @@
     return hh(p.light.from) + '–' + hh(to);
   }
 
+  function lampOnAt(hour, th) {
+    var from = Number(th.lampFrom);
+    var to = Number(th.lampTo) % 24;
+    if (from === to) return false;
+    if (from < to) return hour >= from && hour < to;
+    return hour >= from || hour < to; // over midnight
+  }
+
+  function lampHours(th) {
+    var h = (Number(th.lampTo) - Number(th.lampFrom) + 24) % 24;
+    return h;
+  }
+
+  // Thresholds that make auto mode keep this plant's watering, humidity and light time
+  function toThresholds(p) {
+    return {
+      humMin: p.hum[0],
+      humMax: p.hum[1],
+      soilMin: p.soil[0],
+      soilMax: p.soil[1],
+      lampFrom: p.light.from,
+      lampTo: (p.light.from + p.light.hours) % 24,
+      waterPauseH: p.pauseH
+    };
+  }
+
+  function isApplied(p, th) {
+    var want = toThresholds(p);
+    return Object.keys(want).every(function (k) {
+      return Number(th[k]) === Number(want[k]);
+    });
+  }
+
   function num(v) {
     return typeof v === 'number' && !Number.isNaN(v);
   }
@@ -186,10 +227,11 @@
    * Recommendations for the current greenhouse conditions.
    * Returns [{ level: 'ok' | 'warn' | 'info', text }], problems first.
    */
-  function evaluate(plant, t) {
+  function evaluate(plant, t, th) {
     var p = profileFor(plant);
     var out = [];
     t = t || {};
+    th = th || { lampFrom: 8, lampTo: 22 };
 
     if (num(t.airTemp)) {
       if (t.airTemp < p.temp[0]) {
@@ -221,11 +263,14 @@
       }
     }
 
-    var lampHours = LAMP_TO - LAMP_FROM;
-    if (p.light.hours > lampHours) {
-      out.push({ level: 'info', text: 'Нужно ' + p.light.hours + ' ч света, фитолампа горит ' + lampHours + ' ч (' + hh(LAMP_FROM) + '–' + hh(LAMP_TO) + ').' });
+    var lh = lampHours(th);
+    var lampText = hh(Number(th.lampFrom)) + '–' + hh(Number(th.lampTo) % 24);
+    if (p.light.hours > lh) {
+      out.push({ level: 'info', text: 'Нужно ' + p.light.hours + ' ч света, фитолампа горит ' + lh + ' ч (' + lampText + ').' });
+    } else if (lh - p.light.hours >= 4) {
+      out.push({ level: 'info', text: 'Лампа горит ' + lh + ' ч (' + lampText + '), растению хватит ' + p.light.hours + ' ч.' });
     } else {
-      out.push({ level: 'ok', text: 'Света хватает: нужно ' + p.light.hours + ' ч, лампа даёт ' + lampHours + ' ч.' });
+      out.push({ level: 'ok', text: 'Света хватает: нужно ' + p.light.hours + ' ч, лампа даёт ' + lh + ' ч.' });
     }
 
     var rank = { warn: 0, info: 1, ok: 2 };
@@ -238,6 +283,9 @@
   GH.PlantCare = {
     profileFor: profileFor,
     lightWindow: lightWindow,
-    evaluate: evaluate
+    evaluate: evaluate,
+    lampOnAt: lampOnAt,
+    toThresholds: toThresholds,
+    isApplied: isApplied
   };
 })();

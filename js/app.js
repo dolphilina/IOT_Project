@@ -106,7 +106,10 @@
       if (GH.State.settings.source === 'sim') {
         label.textContent = 'Симулятор';
       } else if (conn.status === 'connected') {
-        label.textContent = conn.espOnline ? 'ESP32 · Online' : 'MQTT · Ожидание ESP32';
+        var wifi = GH.State.espWifi;
+        label.textContent = conn.espOnline
+          ? 'ESP32 · Online' + (wifi && wifi.current ? ' · Wi-Fi: ' + wifi.current : '')
+          : 'MQTT · Ожидание ESP32';
       } else if (conn.status === 'connecting') {
         label.textContent = 'MQTT · Подключение…';
       } else if (conn.status === 'error') {
@@ -213,14 +216,17 @@
   /* ================= PLANT CARE (norms without AI) ================= */
   function renderCareNorms(plant) {
     var p = GH.PlantCare.profileFor(plant);
+    var applied = GH.PlantCare.isApplied(p, GH.State.thresholds);
     return (
-      '  <div class="plant-care-norms" title="Желательные условия: ' + escapeHtml(p.title) + '">' +
+      '  <button type="button" class="plant-care-norms' + (applied ? ' is-applied' : '') + '" data-action="apply-care" data-id="' + escapeHtml(plant.id) + '"' +
+      ' title="Нажмите, чтобы авто-режим держал полив, влажность и время света для «' + escapeHtml(p.title) + '»">' +
       '    <span>' + p.temp[0] + '–' + p.temp[1] + ' °C</span>' +
       '    <span>Воздух ' + p.hum[0] + '–' + p.hum[1] + '%</span>' +
       '    <span>Почва ' + p.soil[0] + '–' + p.soil[1] + '%</span>' +
       '    <span>Свет ' + GH.PlantCare.lightWindow(p) + '</span>' +
       '    <span>Полив ' + escapeHtml(p.watering) + '</span>' +
-      '  </div>'
+      (applied ? '    <span class="care-applied">✓ в авто-режиме</span>' : '    <span class="care-apply">Применить к авто</span>') +
+      '  </button>'
     );
   }
 
@@ -233,7 +239,7 @@
         return p.id === id;
       });
       if (!plant) return;
-      var recs = GH.PlantCare.evaluate(plant, t);
+      var recs = GH.PlantCare.evaluate(plant, t, GH.State.thresholds);
       var problems = recs.filter(function (r) {
         return r.level === 'warn';
       });
@@ -249,7 +255,8 @@
 
   function renderCareDetails(plant) {
     var p = GH.PlantCare.profileFor(plant);
-    var recs = GH.PlantCare.evaluate(plant, GH.State.telemetry);
+    var recs = GH.PlantCare.evaluate(plant, GH.State.telemetry, GH.State.thresholds);
+    var applied = GH.PlantCare.isApplied(p, GH.State.thresholds);
     var rows = [
       ['Температура воздуха', p.temp[0] + '–' + p.temp[1] + ' °C'],
       ['Влажность воздуха', p.hum[0] + '–' + p.hum[1] + '%'],
@@ -266,6 +273,9 @@
         })
         .join('') +
       '</table>' +
+      '<button type="button" class="btn ' + (applied ? 'btn-outline' : 'btn-primary') + ' btn-sm care-apply-btn" data-apply-care="' + escapeHtml(plant.id) + '">' +
+      (applied ? '✓ Уже применено к авто-режиму' : 'Применить к авто-режиму') +
+      '</button>' +
       '<h4>Рекомендации сейчас</h4>' +
       '<ul class="care-list">' +
       recs
@@ -859,6 +869,30 @@
       });
   }
 
+  /* ================= APPLY PLANT CARE TO AUTO MODE ================= */
+  function applyPlantCare(plantId) {
+    var plant = GH.State.plants.find(function (p) {
+      return p.id === plantId;
+    });
+    if (!plant) return;
+    var p = GH.PlantCare.profileFor(plant);
+    var next = GH.PlantCare.toThresholds(p);
+    GH.State.updateThresholds(next);
+    GH.State.addLog(
+      'ok',
+      'Авто-режим настроен под «' + plant.name + '»: почва ' + next.soilMin + '–' + next.soilMax +
+        '%, воздух ' + next.humMin + '–' + next.humMax + '%, лампа ' + GH.PlantCare.lightWindow(p) +
+        ', порция воды не чаще раза в ' + next.waterPauseH + ' ч'
+    );
+    GH.Controller.applyAutoIfEnabled();
+    if (GH.State.settings.source === 'mqtt') GH.Mqtt.publishControl();
+    renderTelemetry();
+    showToast(
+      'Авто-режим держит условия для «' + p.title + '»' +
+        (GH.State.mode === 'auto' ? '' : '. Сейчас ручной режим: включите АВТО')
+    );
+  }
+
   /* ================= WATER PORTION ================= */
   var DOSE_REASONS = {
     low_water: 'Защита от сухого хода: в баке недостаточно воды!',
@@ -1149,7 +1183,20 @@
         switchTab('ai');
       } else if (action === 'edit-plant') {
         openPlantModal(id);
+      } else if (action === 'apply-care') {
+        applyPlantCare(id);
       }
+    });
+
+    $('pm-care').addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-apply-care]');
+      if (!btn) return;
+      var id = btn.getAttribute('data-apply-care');
+      applyPlantCare(id);
+      var plant = GH.State.plants.find(function (p) {
+        return p.id === id;
+      });
+      if (plant) $('pm-care').innerHTML = renderCareDetails(plant);
     });
 
     // Plant Modal
@@ -1254,6 +1301,9 @@
       if (next.tempMin >= next.tempMax) next.tempMax = next.tempMin + 2;
       if (next.humMin >= next.humMax) next.humMax = next.humMin + 5;
       if (next.soilMin >= next.soilMax) next.soilMax = next.soilMin + 5;
+      next.lampFrom = Math.max(0, Math.min(23, Math.round(next.lampFrom)));
+      next.lampTo = Math.max(0, Math.min(23, Math.round(next.lampTo)));
+      next.waterPauseH = Math.max(0.5, Math.min(168, next.waterPauseH));
 
       GH.State.updateThresholds(next);
       populateThresholdsForm();
@@ -1439,6 +1489,7 @@
     GH.State.subscribe('mode', renderControlState);
     GH.State.subscribe('actuators', renderControlState);
     GH.State.subscribe('thresholds', populateThresholdsForm);
+    GH.State.subscribe('thresholds', renderPlants);
     GH.State.subscribe('plants', function () {
       renderPlants();
       if (activeTab === 'ai') {
@@ -1450,6 +1501,7 @@
     GH.State.subscribe('connection', renderConnection);
     GH.State.subscribe('connection', renderWifiNetworks);
     GH.State.subscribe('espWifi', renderWifiNetworks);
+    GH.State.subscribe('espWifi', renderConnection);
     GH.State.subscribe('doseResult', onDoseResult);
 
     $('btn-wifi-add').addEventListener('click', addWifiFromForm);

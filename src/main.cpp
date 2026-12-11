@@ -45,9 +45,6 @@ const unsigned long PUMP_PULSE_MS       = 1000;              // длина по�
 const unsigned long PUMP_LIGHT_LEAD_MS  = 400;               // лампа гаснет за 0.4 с до насоса
 const unsigned long PUMP_SOAK_MS        = 60000;             // пауза между импульсами (впитывание)
 const int           PUMP_MAX_PULSES     = 1;                 // порций за цикл авто-полива
-const unsigned long PUMP_CYCLE_PAUSE_MS = 30UL * 60 * 1000;  // между циклами авто-полива
-const int LAMP_START_HOUR  = 8;     // лампа работает только с 8:00
-const int LAMP_END_HOUR    = 22;    // до 22:00
 const unsigned long MIST_ON_MS  = 30000;  // увлажнитель в авто: работает 30 с
 const unsigned long MIST_OFF_MS = 10000;  // ...и отдыхает 10 с. 0 = работает без пауз
 const int           MIST_BAND   = 10;     // увлажняет до humMin + 10%
@@ -68,6 +65,10 @@ struct Thresholds {
   float humMin = 30, humMax = 50;
   float soilMin = 35, soilMax = 55;
   float lightMin = 40, waterMinSafe = 15;
+  // Расписание лампы и пауза полива. Меняются с сайта, в том числе кнопкой
+  // "Применить к авто" в карточке растения.
+  int   lampFrom = 8, lampTo = 22;   // лампа горит с lampFrom:00 до lampTo:00
+  float waterPauseH = 0.5;           // не чаще одной порции воды за столько часов
 } th;
 
 struct Actuators { bool pump = false, humidifier = false, light = false, fan = false; };
@@ -164,7 +165,10 @@ bool lowWater() { return waterPct <= th.waterMinSafe; }
 bool lampHoursNow() {
   struct tm ti;
   if (!getLocalTime(&ti, 10)) return true;
-  return ti.tm_hour >= LAMP_START_HOUR && ti.tm_hour < LAMP_END_HOUR;
+  int h = ti.tm_hour;
+  if (th.lampFrom == th.lampTo) return false;
+  if (th.lampFrom < th.lampTo) return h >= th.lampFrom && h < th.lampTo;
+  return h >= th.lampFrom || h < th.lampTo;   // через полночь, например 20:00-06:00
 }
 
 // ================== НАСОС ==================
@@ -205,7 +209,8 @@ void autoPump() {
   unsigned long now = millis();
   if (lowWater()) { wateringCycle = false; return; }
 
-  bool pauseOver = !everCycled || now - lastCycleEnd > PUMP_CYCLE_PAUSE_MS;
+  unsigned long pauseMs = (unsigned long)(th.waterPauseH * 3600000.0f);
+  bool pauseOver = !everCycled || now - lastCycleEnd > pauseMs;
   if (!wateringCycle && soilPct < th.soilMin && pauseOver) {
     wateringCycle = true;
     pulses = 0;
@@ -221,19 +226,34 @@ void autoPump() {
 }
 
 // ================== АВТОМАТИКА (как на сайте) ==================
+// Причины включить вентилятор (с гистерезисом), сбрасываются при входе в авто.
+bool fanForHeat = false, fanForHumidity = false;
+
+void resetAutoState() {
+  fanForHeat = fanForHumidity = false;
+  fanWanted = mistWanted = false;
+}
+
 void autoClimate() {
-  if (!dhtOk) {
-    mistWanted = false;
-  } else {
-    if (airTemp > th.tempMax || airHum > th.humMax) fanWanted = true;
-    else if (airTemp <= th.tempMax - 2 && airHum <= th.humMax - 5) fanWanted = false;
-
-    if (airHum < th.humMin) mistWanted = true;
-    else if (airHum >= th.humMin + MIST_BAND) mistWanted = false;
-  }
-
   // В авто фитолампа горит по расписанию.
   lightWanted = lampHoursNow();
+
+  if (!dhtOk) {                       // без датчика не знаем климат - ничего не включаем
+    resetAutoState();
+    return;
+  }
+
+  if (airTemp > th.tempMax) fanForHeat = true;
+  else if (airTemp <= th.tempMax - 2) fanForHeat = false;
+  if (airHum > th.humMax) fanForHumidity = true;
+  else if (airHum <= th.humMax - 5) fanForHumidity = false;
+
+  // Приоритет у лампы: из-за влажности вентилятор работает только когда лампа выключена.
+  // При перегреве (выше tempMax) вентилятор включается всегда.
+  fanWanted = fanForHeat || (fanForHumidity && !lightWanted);
+
+  if (airHum < th.humMin) mistWanted = true;
+  else if (airHum >= th.humMin + MIST_BAND) mistWanted = false;
 }
 
 void manualClimate() {
@@ -276,14 +296,21 @@ void applyOutputs() {
   out.light      = lightWanted && !pumpBusy;               // лампа уступает ток насосу
   updateLightModel();                                      // освещённость рассчитывается по фитолампе
 
-  // Вентилятор: в авто не чаще раза в FAN_MIN_SWITCH_MS, чтобы не дёргался
-  // на границе порогов и при циклах увлажнителя. В ручном - сразу по команде.
+  // Вентилятор: выключается сразу, а в авто включается не раньше чем через
+  // FAN_MIN_SWITCH_MS после прошлого переключения, чтобы не дёргался на границе порогов.
   bool fanTarget = fanWanted && !out.humidifier;
   static unsigned long fanChangedAt = 0;
-  if (fanTarget != out.fan && (!autoMode || now - fanChangedAt >= FAN_MIN_SWITCH_MS)) {
+  if (fanTarget != out.fan && (!fanTarget || !autoMode || now - fanChangedAt >= FAN_MIN_SWITCH_MS)) {
     out.fan = fanTarget;
     fanChangedAt = now;
     Serial.printf("Вентилятор: %s (%s)\n", out.fan ? "ВКЛ" : "ВЫКЛ", autoMode ? "авто" : "команда с сайта");
+  }
+
+  // Что-то переключилось - сразу сообщаем сайту, не ждём 5 с.
+  static Actuators prev;
+  if (prev.pump != out.pump || prev.humidifier != out.humidifier || prev.light != out.light || prev.fan != out.fan) {
+    prev = out;
+    lastTelemetry = 0;
   }
 
   // Все выходы - простые цифровые HIGH/LOW, без ШИМ.
@@ -452,6 +479,7 @@ void handleControl(JsonDocument& doc) {
   if (newAuto != autoMode) {
     autoMode = newAuto;
     wateringCycle = false;
+    if (autoMode) { resetAutoState(); autoClimate(); }   // в авто - с чистого листа, без "наследства" ручного режима
     Serial.println(autoMode ? "Режим: АВТО" : "Режим: РУЧНОЙ");
   }
 
@@ -473,6 +501,9 @@ void handleControl(JsonDocument& doc) {
     th.soilMax      = t["soilMax"] | th.soilMax;
     th.lightMin     = t["lightMin"] | th.lightMin;
     th.waterMinSafe = t["waterMinSafe"] | th.waterMinSafe;
+    th.lampFrom     = constrain((int)(t["lampFrom"] | th.lampFrom), 0, 23);
+    th.lampTo       = constrain((int)(t["lampTo"] | th.lampTo), 0, 24) % 24;
+    th.waterPauseH  = constrain((float)(t["waterPauseH"] | th.waterPauseH), 0.1f, 168.0f);
   }
 }
 
@@ -583,14 +614,21 @@ void publishTelemetry() {
 // Экран каждый раз очищается и рисуется целиком: либо поиск Wi-Fi, либо показатели.
 void drawSearchScreen() {
   display.setCursor(0, 0);
-  display.println("Searching Wi-Fi...");
-  display.println();
   if (wifiState == WS_SCANNING) {
-    display.println("Scanning networks");
+    display.println("Searching Wi-Fi...");
   } else {
-    display.println("Connecting to:");
+    display.printf("Connecting %d/%d:\n", candPos + 1, candCount);
     display.println(wifiInfo.substring(0, 21));
-    display.printf("Network %d of %d\n", candPos + 1, candCount);
+  }
+  // Список сохранённых сетей (встроенная из secrets.h + с сайта), до 4 строк
+  display.println("Saved networks:");
+  int shown = 0;
+  display.printf("%c%s\n", wifiInfo == WIFI_SSID ? '>' : ' ', String(WIFI_SSID).substring(0, 20).c_str());
+  shown++;
+  for (int i = 0; i < netCount && shown < 4; i++) {
+    if (netSsid[i] == WIFI_SSID) continue;
+    display.printf("%c%s\n", wifiInfo == netSsid[i] ? '>' : ' ', netSsid[i].substring(0, 20).c_str());
+    shown++;
   }
   int dots = (millis() / 500) % 4;
   display.setCursor(0, 56);
@@ -607,7 +645,8 @@ void drawMainScreen() {
   display.printf("Mode: %s\n", autoMode ? "AUTO" : "MANUAL");
   display.printf("P%d M%d L%d F%d\n", out.pump, out.humidifier, out.light, out.fan);
   if (wifiState == WS_CONNECTED) {
-    display.printf("WiFi:OK MQTT:%s", mqtt.connected() ? "OK" : "--");
+    // имя сети, к которой подключены, + статус MQTT (M+ / M-)
+    display.printf("%s M%c", WiFi.SSID().substring(0, 17).c_str(), mqtt.connected() ? '+' : '-');
   } else {
     unsigned long left = (WIFI_RETRY_MS - min(WIFI_RETRY_MS, millis() - wifiSince)) / 1000;
     display.printf("Offline, retry %lus", left);

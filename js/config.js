@@ -145,7 +145,10 @@
       soilMin: 35,
       soilMax: 55,
       lightMin: 40,
-      waterMinSafe: 15
+      waterMinSafe: 15,
+      lampFrom: 8,
+      lampTo: 22,
+      waterPauseH: 0.5
     },
 
     DEFAULT_SETTINGS: {
